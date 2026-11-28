@@ -19,11 +19,10 @@
 
 (defn -main [state-dir & args]
   (try
-    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
-          options (cond-> {:working-directory state-dir :tools {:available-tools []}
-                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
-                    model (assoc :model model))
+    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+          options {:working-directory state-dir :tools {:available-tools []}
+                   :enable-config-discovery? false :github {:telemetry-enabled? false}}
           client-options {:mode :empty :base-directory state-dir
-                          :github {:use-logged-in-user? true}}]
+                          :github {:use-logged-in-user? false}}]
       (apply run client-options options args))
     (finally (shutdown-agents))))

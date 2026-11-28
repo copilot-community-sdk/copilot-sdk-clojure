@@ -51,7 +51,8 @@
 (defn run
   ([state-dir] (run state-dir default-prompt))
   ([state-dir prompt]
-   (let [options (assoc (session-options (System/getenv)) :working-directory state-dir)
+   (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+         options (assoc (session-options (System/getenv)) :working-directory state-dir)
          python (interpreter)
          directory (Files/createDirectory (.toPath (io/file state-dir "mcp-samples"))
                                           (make-array FileAttribute 0))
@@ -102,7 +103,9 @@
            (println "Completed tools:" (str/join ", " (sort completed)))
            answer))))))
 
-(defn -main [state-dir & [prompt]]
-  (try
-    (run state-dir (or prompt default-prompt))
-    (finally (shutdown-agents))))
+(defn -main
+  ([state-dir] (-main state-dir default-prompt))
+  ([state-dir prompt]
+   (try
+     (run state-dir prompt)
+     (finally (shutdown-agents)))))

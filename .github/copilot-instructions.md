@@ -122,6 +122,7 @@ artifact test starts a fresh consumer and resolves the built JAR's dependencies
 from its POM; the application supplies the matching classifier. Neither gate
 requires a Copilot account or a CLI executable. The CI matrix covers macOS
 arm64 and glibc Linux x64, not every upstream platform.
+The full gate also runs the loopback example fixtures and requires Python 3.
 
 Only the protected release dispatch runs authenticated acceptance. Absence of
 `COPILOT_NATIVE_SMOKE_TOKEN` fails that gate; do not substitute a personal

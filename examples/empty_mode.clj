@@ -94,7 +94,8 @@
 (defn run
   ([state-dir] (run state-dir default-prompt))
   ([state-dir prompt]
-   (let [provider (memory-provider (atom {"/" nil}))
+   (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+         provider (memory-provider (atom {"/" nil}))
          options (assoc (session-options (System/getenv))
                         :working-directory "/"
                         :state {:create-session-fs-provider provider}
@@ -117,7 +118,9 @@
          answer)
        (finally ((:rm provider) "/session" true true))))))
 
-(defn -main [state-dir & [prompt]]
-  (try
-    (run state-dir (or prompt default-prompt))
-    (finally (shutdown-agents))))
+(defn -main
+  ([state-dir] (-main state-dir default-prompt))
+  ([state-dir prompt]
+   (try
+     (run state-dir prompt)
+     (finally (shutdown-agents)))))

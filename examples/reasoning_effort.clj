@@ -11,8 +11,9 @@
     (and (or (nil? id) (= id (:id model)))
          (if effort (some #{effort} levels) (seq levels)))))
 
-(defn run [client-options options & [prompt]]
-  (let [prompt (or prompt default-prompt)]
+(defn run [client-options options & prompts]
+  (when (next prompts) (throw (ex-info "Expected at most one prompt" {})))
+  (let [prompt (or (first prompts) default-prompt)]
     (copilot/with-client [client client-options]
       (let [requested (:model options)
             requested-effort (not-empty (System/getenv "COPILOT_DEMO_REASONING_EFFORT"))
@@ -34,7 +35,8 @@
 
 (defn -main [state-dir & args]
   (try
-    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+          model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
           options (cond-> {:working-directory state-dir :tools {:available-tools []}
                            :enable-config-discovery? false :github {:telemetry-enabled? false}}
                     model (assoc :model model))

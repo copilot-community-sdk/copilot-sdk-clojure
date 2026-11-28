@@ -27,6 +27,10 @@ All notable changes to this project will be documented in this file. This change
 - Each named live demo now has a standalone source file with its own prompts
   and resource scopes. The existing launcher and offline fixtures run the same
   demo code.
+- Direct runs accept relative state directories and reject extra arguments for
+  single-prompt demos. Direct metadata and form demos do not use GitHub sign-in.
+- The full native gate runs the bring-your-own-model and MCP example fixtures
+  against a loopback model without account credentials.
 - `./run-all-examples.sh --live` runs the portable native demos with their
   default prompts. A name still selects one demo. Without `--live`, the
   runner uses local fixtures and never uses a signed-in account.

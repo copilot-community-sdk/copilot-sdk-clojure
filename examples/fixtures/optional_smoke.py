@@ -54,7 +54,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(stream)
 
 
-def run(namespace, completion, expected_requests, with_state_dir=False):
+def run(namespace, completion, expected_requests, with_state_dir=False, check_no_gh=False):
     classifier = {("Darwin", "arm64"): "native-darwin-arm64",
                   ("Linux", "x86_64"): "native-linux-x64"}[platform.system(), platform.machine()]
     cp = subprocess.check_output(["clojure", "-Spath", "-M:examples:" + classifier], text=True).strip()
@@ -75,14 +75,23 @@ def run(namespace, completion, expected_requests, with_state_dir=False):
             env = {"HOME": home, "USERPROFILE": home, "TMPDIR": home, "PATH": os.defpath,
                    "COPILOT_DEMO_BASE_URL": f"http://127.0.0.1:{port}/v1", "COPILOT_DEMO_MODEL": "probe-deployment",
                    "COPILOT_DEMO_PYTHON": sys.executable, "COPILOT_DEMO_OPENAI_KEY": "unused-test-value"}
+            if check_no_gh:
+                bindir = Path(home) / "bin"
+                bindir.mkdir()
+                gh = bindir / "gh"
+                gh.write_text('#!/bin/sh\nprintf "called\\n" >> "$HOME/gh-calls"\nexit 1\n')
+                gh.chmod(0o700)
+                env["PATH"] = str(bindir) + os.pathsep + os.defpath
             command = [java, "--enable-native-access=ALL-UNNAMED", "-Dclojure.main.report=stderr",
                        "-Duser.home=" + home, "-Djava.io.tmpdir=" + home, "-cp", cp,
                        "clojure.main", "-m", namespace]
             if with_state_dir:
-                command.append(home)
+                command.append(".")
             subprocess.run(guard + command, cwd=home, env=env,
                            check=True, timeout=210)
             assert model.requests == expected_requests
+            if check_no_gh:
+                assert not (Path(home) / "gh-calls").exists(), "The example invoked GitHub CLI"
         finally:
             model.shutdown()
             thread.join()
@@ -90,8 +99,10 @@ def run(namespace, completion, expected_requests, with_state_dir=False):
 
 if __name__ == "__main__":
     run("fixtures.optional-smoke", completion, 7)
-    run("metadata-api", completion, 0, with_state_dir=True)
+    run("metadata-api", completion, 0, with_state_dir=True, check_no_gh=True)
+    run("elicitation-provider", completion, 0, with_state_dir=True, check_no_gh=True)
     run("session-filesystem", completion, 0)
     run("byok-provider", completion, 1, with_state_dir=True)
     run("empty-mode", completion, 1, with_state_dir=True)
+    run("mcp-local-server", completion, 2, with_state_dir=True)
     run("mcp-local-server-with-custom-tools", completion, 3, with_state_dir=True)

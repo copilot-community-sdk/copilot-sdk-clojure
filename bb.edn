@@ -33,9 +33,10 @@
   ci {:doc "Run hermetic tests, validate docs, and build the JAR. No classifier required."
       :depends [test validate-docs jar]}
 
-  ci:full {:doc "Run all credential-free gates. Pass native-darwin-arm64 or native-linux-x64."
+  ci:full {:doc "Run all credential-free gates, including Python 3 example fixtures. Pass a native classifier."
            :task (do (run 'test:native)
                      (shell "./run-all-examples.sh")
+                     (shell "python3" "-B" "examples/fixtures/optional_smoke.py")
                      (run 'ci)
                      (run 'test:artifact))}
 

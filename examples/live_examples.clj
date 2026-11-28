@@ -126,7 +126,8 @@
 
 (defn -main [state-dir & [demo & prompts]]
   (try
-    (let [runs (selected demo prompts)
+    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+          runs (selected demo prompts)
           model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
           client-options {:mode :empty :base-directory state-dir :github {:use-logged-in-user? true}}]
       (if (contains? optional-demos demo)

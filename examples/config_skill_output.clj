@@ -11,10 +11,11 @@
 
 (defn run
   "Pass a private :working-directory. Its owner removes it after closing the client."
-  [client-options options & [prompt]]
+  [client-options options & prompts]
+  (when (next prompts) (throw (ex-info "Expected at most one prompt" {})))
   (when-not (:working-directory options)
     (throw (ex-info "Supply a private working directory for this demo" {})))
-  (let [prompt (or prompt default-prompt)
+  (let [prompt (or (first prompts) default-prompt)
         attrs (make-array FileAttribute 0)
         parent (.toAbsolutePath (.toPath (io/file (:working-directory options))))
         root (Files/createTempDirectory parent "skill-demo-" attrs)
@@ -72,7 +73,8 @@
 
 (defn -main [state-dir & args]
   (try
-    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+          model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
           options (cond-> {:working-directory state-dir :tools {:available-tools []}
                            :enable-config-discovery? false :github {:telemetry-enabled? false}}
                     model (assoc :model model))

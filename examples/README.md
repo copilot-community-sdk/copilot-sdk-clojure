@@ -28,9 +28,13 @@ clojure -J--enable-native-access=ALL-UNNAMED -M:examples:native-darwin-arm64 \
 
 Use `native-linux-x64` instead on glibc Linux x64. Most demos use a
 Copilot-enabled GitHub account; the bring-your-own-model demos below use your
-chosen endpoint instead. The directory must be private and dedicated to this
-run. Direct execution leaves it in place; remove it after the JVM exits.
-It is a session storage root, not an OS sandbox. See
+chosen endpoint instead. Direct runs of `metadata-api` and
+`elicitation-provider` need neither an account nor a model.
+
+The state directory can be relative or absolute. It must be private and
+dedicated to this run. Direct execution leaves it in place; remove it after
+the JVM exits. Single-prompt demos reject extra prompt arguments. The state
+directory is a session storage root, not an OS sandbox. See
 [deployment limits](../doc/getting-started.md#add-the-sdk-to-another-application).
 
 For the in-memory filesystem demo, no state directory or model is required:
@@ -105,7 +109,7 @@ COPILOT_DEMO_PYTHON="$(command -v python3)" ./run-all-examples.sh --live mcp-loc
 
 [byok-provider](byok_provider.clj) registers a named provider and model. [empty-mode](empty_mode.clj) also gives one tenant an application-owned in-memory filesystem and an explicit session-bounded tool list. It checks that the session journal was written to that store.
 
-[mcp-local-server](mcp_local_server.clj) uses a tool-capable model and a trusted Python 3 interpreter to list files in a demo-owned directory through the [bundled Model Context Protocol server](fixtures/directory_server.py). [mcp-local-server-with-custom-tools](mcp_local_server_with_custom_tools.clj) then passes those names to a Clojure summary tool. Both examples need the separate server process; neither accepts a path from the model. With cached dependencies, `python3 examples/fixtures/optional_smoke.py` exercises all four workflows against a loopback model; it does not contact a cloud provider.
+[mcp-local-server](mcp_local_server.clj) uses a tool-capable model and a trusted Python 3 interpreter to list files in a demo-owned directory through the [bundled Model Context Protocol server](fixtures/directory_server.py). [mcp-local-server-with-custom-tools](mcp_local_server_with_custom_tools.clj) then passes those names to a Clojure summary tool. Both examples need the separate server process; neither accepts a path from the model. With cached dependencies, `python3 -B examples/fixtures/optional_smoke.py` exercises all four workflows against a loopback model; it does not contact a cloud provider. The full native gate runs this fixture in CI.
 
 ## Run an offline smoke test
 

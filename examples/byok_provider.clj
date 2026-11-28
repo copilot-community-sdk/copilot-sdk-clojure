@@ -42,7 +42,8 @@
   "Ask the model at the explicitly selected endpoint; local Ollama needs no key."
   ([state-dir] (run state-dir default-prompt))
   ([state-dir prompt]
-   (let [options (assoc (session-options (System/getenv)) :working-directory state-dir)]
+   (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+         options (assoc (session-options (System/getenv)) :working-directory state-dir)]
      (println "Catalog model:" (:model options) "| deployment:" (get-in options [:inference :models 0 :wire-model]))
      (copilot/with-client [client {:mode :empty :base-directory state-dir
                                    :github {:use-logged-in-user? false}}]
@@ -53,7 +54,9 @@
            (println "Assistant:" answer)
            answer))))))
 
-(defn -main [state-dir & [prompt]]
-  (try
-    (run state-dir (or prompt default-prompt))
-    (finally (shutdown-agents))))
+(defn -main
+  ([state-dir] (-main state-dir default-prompt))
+  ([state-dir prompt]
+   (try
+     (run state-dir prompt)
+     (finally (shutdown-agents)))))

@@ -42,13 +42,16 @@
            (println "Assistant:" answer)
            answer))))))
 
-(defn -main [state-dir & args]
-  (try
-    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
-          options (cond-> {:working-directory state-dir :tools {:available-tools []}
-                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
-                    model (assoc :model model))
-          client-options {:mode :empty :base-directory state-dir
-                          :github {:use-logged-in-user? true}}]
-      (apply run client-options options args))
-    (finally (shutdown-agents))))
+(defn -main
+  ([state-dir] (-main state-dir default-prompt))
+  ([state-dir prompt]
+   (try
+     (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+           model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+           options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                            :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                     model (assoc :model model))
+           client-options {:mode :empty :base-directory state-dir
+                           :github {:use-logged-in-user? true}}]
+       (run client-options options prompt))
+     (finally (shutdown-agents)))))

@@ -28,8 +28,9 @@
 (defn run
   "Pass client options, not an open handle. The three clients share only the
   isolated base directory; the two resumptions also need the saved request IDs."
-  [client-options options & [prompt]]
-  (let [prompt (or prompt default-prompt)
+  [client-options options & prompts]
+  (when (next prompts) (throw (ex-info "Expected at most one prompt" {})))
+  (let [prompt (or (first prompts) default-prompt)
         options (assoc options :tools {:available-tools ["custom:parcel_status"] :definitions [tool]})
         resume (assoc options :continue-pending-work? true)
         deadline (a/timeout 60000)
@@ -74,7 +75,8 @@
 
 (defn -main [state-dir & args]
   (try
-    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+          model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
           options (cond-> {:working-directory state-dir :tools {:available-tools []}
                            :enable-config-discovery? false :github {:telemetry-enabled? false}}
                     model (assoc :model model))

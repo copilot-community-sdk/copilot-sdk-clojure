@@ -30,8 +30,9 @@
                           (note! :error (str error-context ": " error))
                           {:error-handling :abort})}))
 
-(defn run [client-options options & [question]]
-  (let [question (or question default-prompt)]
+(defn run [client-options options & questions]
+  (when (next questions) (throw (ex-info "Expected at most one prompt" {})))
+  (let [question (or (first questions) default-prompt)]
     (copilot/with-client [client client-options]
       (let [seen (atom #{})
             reader {:name "reader" :description "Prepare a factual note for the writer."
@@ -55,7 +56,8 @@
 
 (defn -main [state-dir & args]
   (try
-    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
+          model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
           options (cond-> {:working-directory state-dir :tools {:available-tools []}
                            :enable-config-discovery? false :github {:telemetry-enabled? false}}
                     model (assoc :model model))
