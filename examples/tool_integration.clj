@@ -1,6 +1,7 @@
 (ns tool-integration
   "Implement a small catalog tool and distinguish lookup failure from permission denial."
-  (:require [basic-chat]
+  (:require [clojure.string :as str]
+            [copilot.sdk.helpers :as h]
             [copilot.sdk :as copilot])
   (:import [java.util Locale]))
 
@@ -10,6 +11,15 @@
    "rust" "Rust checks ownership at compile time."
    "javascript" "JavaScript runs in browsers and other hosts."
    "haskell" "Haskell is a purely functional language."})
+
+(def default-languages ["clojure" "python" "rust" "unlisted"])
+
+(defn- ask [session prompt]
+  (println "You:" prompt)
+  (let [answer (h/query!! session prompt)]
+    (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
+    (println "Assistant:" answer)
+    answer))
 
 (defn- catalog-key [^String language] (.toLowerCase language Locale/ROOT))
 
@@ -44,7 +54,7 @@
       (mapv (fn [[language prompt]]
               (reset! refusal nil)
               (let [before (count @calls)
-                    answer (basic-chat/ask session prompt)
+                    answer (ask session prompt)
                     [kind tool-name args] @refusal]
                 (when-not (if (private-language? language)
                             (and (= kind "custom-tool") (= tool-name (:name tool))
@@ -55,11 +65,20 @@
                 answer))
             queries))))
 
-(defn run [client options & languages]
-  (run-lookup client options
-              (mapv (fn [language] [language (str "Call lookup_language for " language
-                                                  ". Report its description, or say it was not found. Do not retry.")])
-                    languages)))
+(defn run [client-options session-options & languages]
+  (copilot/with-client [client client-options]
+    (run-lookup client session-options
+                (mapv (fn [language] [language (str "Call lookup_language for " language
+                                                    ". Report its description, or say it was not found. Do not retry.")])
+                      (or (seq languages) default-languages)))))
 
-(defn run-denied [client options prompt]
-  (first (run-lookup client options [["private" prompt]])))
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir
+                          :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))

@@ -57,7 +57,7 @@ cd ../copilot-sdk-clojure-1x
 </code></pre>
 <p>That command runs live prompts. It requires a compatible, signed-in Copilot CLI and can consume account usage. For the other four examples, follow the <a href="https://github.com/copilot-community-sdk/copilot-sdk-clojure/blob/01246672fc5fb8e8f2b50437eea6a55145e54934/examples/README.md#running-examples">original setup instructions</a>. An old model ID or external service may no longer be available to your account.</p>
 <p><strong>To port an application</strong>, do not load 1.x and 2.x together: they share a Maven coordinate, not a runtime or a supported mixed classpath. The originals refer to removed names such as <code>with-client-session</code>, <code>helpers/query</code>, <code>events</code>, and <code>create-session</code>. Some calls also changed return type: for example, 2.x <code>send!</code> delivers its submission ID on a channel. See <a href="#port-a-conversation">Port a conversation</a> before translating individual calls.</p>
-<p>On 2.x, <code>./run-all-examples.sh --live</code> runs the portable live demos; the bare command runs the offline smoke suite. Use the names below to run just one.</p>
+<p>On 2.x, <code>./run-all-examples.sh --live</code> runs the portable live demos; the bare command runs the offline smoke suite. Each named live demo has its own runnable file; use the names below to run just one.</p>
 <table>
 <thead>
 <tr><th> 1.x examples </th><th> 2.x outcome </th></tr>

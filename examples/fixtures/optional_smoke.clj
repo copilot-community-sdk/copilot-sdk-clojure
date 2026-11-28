@@ -4,7 +4,8 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is run-tests]]
             [empty-mode]
-            [mcp-local-server :as mcp]))
+            [mcp-local-server :as mcp]
+            [mcp-local-server-with-custom-tools :as mcp-custom]))
 
 (deftest explicit-provider-selection
   (let [env {"COPILOT_DEMO_MODEL" "my-deployment"
@@ -36,7 +37,7 @@
     (doseq [[demo run prompt expected] [["byok-provider" byok/run byok/default-prompt "2 + 2 is 4."]
                                         ["empty-mode" empty-mode/run empty-mode/default-prompt "2 + 2 is 4."]
                                         ["mcp-local-server" mcp/run mcp/default-prompt "garden.md\nweather.csv"]
-                                        ["mcp-local-server-with-custom-tools" mcp/run-with-custom-tools mcp/summary-prompt
+                                        ["mcp-local-server-with-custom-tools" mcp-custom/run mcp-custom/default-prompt
                                          "2 files: garden.md, weather.csv."]]]
       (let [dir (io/file (System/getenv "HOME") demo)]
         (when-not (.mkdir dir) (throw (ex-info "Could not create demo state." {})))

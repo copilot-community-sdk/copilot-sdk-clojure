@@ -1,28 +1,31 @@
 (ns basic-chat
-  "Ask one question, or follow up in the same conversation."
+  "Ask questions in one conversation so that follow-ups share its history."
   (:require [clojure.string :as str]
             [copilot.sdk :as copilot]
             [copilot.sdk.helpers :as h]))
 
-(defn- show-answer [answer]
-  (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
-  (println "Assistant:" answer)
-  answer)
+(def default-prompts
+  ["What makes a rainbow? Answer in two sentences."
+   "Name one condition from your answer that I could look for outside."])
 
-(defn ask [session question]
-  (println "You:" (if (string? question) question (:prompt question)))
-  (show-answer (h/query!! session question)))
+(defn run [client-options session-options & prompts]
+  (copilot/with-client [client client-options]
+    (copilot/with-session [session client session-options]
+      (loop [[prompt & more] (or (seq prompts) default-prompts)]
+        (println "You:" prompt)
+        (let [answer (h/query!! session prompt)]
+          (when (str/blank? answer)
+            (throw (ex-info "The model returned no chat answer" {})))
+          (println "Assistant:" answer)
+          (if (seq more) (recur more) answer))))))
 
-(defn once [client-options session-options prompt]
-  (println "You:" prompt)
-  (show-answer (h/query-once!! {:client client-options :session session-options} prompt)))
-
-(defn run [client options prompt & follow-ups]
-  (copilot/with-session [session client options]
-    (loop [[question & more] (cons prompt follow-ups)]
-      (let [answer (ask session question)]
-        (if (seq more) (recur more) answer)))))
-
-(defn independent [client options & questions]
-  ;; Reuse the client, not the conversation. None of the questions share history.
-  (mapv (fn [question] (copilot/with-session [session client options] (ask session question))) questions))
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir
+                          :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))

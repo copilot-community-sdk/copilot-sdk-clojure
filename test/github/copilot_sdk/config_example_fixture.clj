@@ -70,7 +70,7 @@
 
 (defn parallel-research
   "Keep each research turn in its native prompt hook until three distinct sessions arrive."
-  [client options & topics]
+  [client-options options & topics]
   (let [gate (CyclicBarrier. 3)
         sessions (atom #{})
         hook (fn [{:keys [prompt]} {:keys [session-id]}]
@@ -78,7 +78,7 @@
                  (swap! sessions conj session-id)
                  (.await gate 10 TimeUnit/SECONDS))
                nil)
-        result (apply multi-agent/run client (assoc-in options [:hooks :handlers :on-user-prompt-submitted] hook) topics)]
+        result (apply multi-agent/run client-options (assoc-in options [:hooks :handlers :on-user-prompt-submitted] hook) topics)]
     (when-not (and (= 3 (count @sessions)) (not (.isBroken gate)))
       (throw (ex-info "Expected three overlapping research sessions" {})))
     result))

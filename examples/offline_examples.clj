@@ -2,7 +2,6 @@
   "Run the examples with the repository's local model and isolated application JVM."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
-            [copilot.sdk :as copilot]
             [github.copilot-sdk.command-example-fixture :as command-host]
             [github.copilot-sdk.config-example-fixture :as config-fixture]
             [github.copilot-sdk.interaction-example-fixture :as interaction]
@@ -182,12 +181,10 @@
         [run & prompts] (or (get live/demos recipe) (get live/named-demos recipe))
         result (case recipe
                  "session-filesystem" (session-filesystem/run options)
-                 ("manual-tool-resume" "query") (apply run client-options options prompts)
-                 (copilot/with-client [client client-options]
-                   (apply (case recipe
-                            "user-input-stdin" interaction/run-stdin
-                            "multi-agent" config-fixture/parallel-research
-                            run) client options prompts)))]
+                 (apply (case recipe
+                          "user-input-stdin" interaction/run-stdin
+                          "multi-agent" config-fixture/parallel-research
+                          run) client-options options prompts))]
     (spit "result.edn" (pr-str result))))
 
 (defn -main [& args]

@@ -1,7 +1,8 @@
 (ns lifecycle-hooks
   "Use native lifecycle hooks to guide a tool-free reader and observe its work."
-  (:require [basic-chat]
-            [copilot.sdk :as copilot]))
+  (:require [clojure.string :as str]
+            [copilot.sdk :as copilot]
+            [copilot.sdk.helpers :as h]))
 
 (def default-prompt "Why do bridges have expansion joints?")
 (def audience-brief "Explain this to a new reader. Use plain language and give one everyday example.")
@@ -29,19 +30,35 @@
                           (note! :error (str error-context ": " error))
                           {:error-handling :abort})}))
 
-(defn run [client options question]
-  (let [seen (atom #{})
-        reader {:name "reader" :description "Prepare a factual note for the writer."
-                :prompt "Give one fact that helps answer the reader's question." :tools []}
-        prompt (str "Call the reader agent once with the task tool. Use its note to answer: " question)
-        answer (copilot/with-session
-                 [session client (assoc options :tools {:available-tools ["builtin:task"]}
-                                        :agents {:included-builtin-agents [] :definitions [reader]}
-                                        :hooks {:enable-repository-hooks? false :handlers (handlers seen)})]
-                 (basic-chat/ask session prompt))]
-    ;; Detaching the session can invoke session-end. Take the snapshot after with-session.
-    (println "Hooks observed:" (sort @seen))
-    (println "Tool and subagent hooks require a tool call and delegation. On a runtime error, the error hook requests an abort.")
-    (when-not (every? @seen [:session-start :prompt :pre-tool :post-tool :subagent-start :subagent-stop :agent-stop :session-end])
-      (throw (ex-info "The turn did not complete the reader workflow" {:observed @seen})))
-    {:answer answer :hooks @seen}))
+(defn run [client-options options & [question]]
+  (let [question (or question default-prompt)]
+    (copilot/with-client [client client-options]
+      (let [seen (atom #{})
+            reader {:name "reader" :description "Prepare a factual note for the writer."
+                    :prompt "Give one fact that helps answer the reader's question." :tools []}
+            prompt (str "Call the reader agent once with the task tool. Use its note to answer: " question)
+            answer (copilot/with-session
+                     [session client (assoc options :tools {:available-tools ["builtin:task"]}
+                                            :agents {:included-builtin-agents [] :definitions [reader]}
+                                            :hooks {:enable-repository-hooks? false :handlers (handlers seen)})]
+                     (println "You:" prompt)
+                     (let [text (h/query!! session prompt)]
+                       (when (str/blank? text) (throw (ex-info "The model returned no chat answer" {})))
+                       (println "Assistant:" text)
+                       text))]
+        ;; Detaching the session can invoke session-end. Take the snapshot after with-session.
+        (println "Hooks observed:" (sort @seen))
+        (println "Tool and subagent hooks require a tool call and delegation. On a runtime error, the error hook requests an abort.")
+        (when-not (every? @seen [:session-start :prompt :pre-tool :post-tool :subagent-start :subagent-stop :agent-stop :session-end])
+          (throw (ex-info "The turn did not complete the reader workflow" {:observed @seen})))
+        {:answer answer :hooks @seen}))))
+
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))

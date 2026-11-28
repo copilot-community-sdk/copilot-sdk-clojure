@@ -129,7 +129,8 @@ names such as `with-client-session`, `helpers/query`, `events`, and
 [Port a conversation](#port-a-conversation) before translating individual calls.
 
 On 2.x, `./run-all-examples.sh --live` runs the portable live demos; the bare
-command runs the offline smoke suite. Use the names below to run just one.
+command runs the offline smoke suite. Each named live demo has its own
+runnable file; use the names below to run just one.
 
 | 1.x examples | 2.x outcome |
 |---|---|

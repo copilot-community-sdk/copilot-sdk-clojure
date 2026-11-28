@@ -21,7 +21,7 @@ The portable suite starts with one question and ends with multi-client resume.
 Omit `--live` for the same native runtime with local fixtures. The commands
 need the Clojure CLI, a JDK and access to
 fetch dependencies on first use. See the [demo catalog](examples/README.md)
-for individual commands and examples that require extra setup.
+for independently runnable example files and demos that require extra setup.
 
 The application code is short:
 

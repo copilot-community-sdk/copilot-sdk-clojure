@@ -1,8 +1,9 @@
 (ns config-skill-output
   "Disable a demo skill and inspect what the runtime does with a large custom tool result."
-  (:require [basic-chat]
-            [clojure.java.io :as io]
-            [copilot.sdk :as copilot])
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [copilot.sdk :as copilot]
+            [copilot.sdk.helpers :as h])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -10,10 +11,11 @@
 
 (defn run
   "Pass a private :working-directory. Its owner removes it after closing the client."
-  [client options prompt]
+  [client-options options & [prompt]]
   (when-not (:working-directory options)
     (throw (ex-info "Supply a private working directory for this demo" {})))
-  (let [attrs (make-array FileAttribute 0)
+  (let [prompt (or prompt default-prompt)
+        attrs (make-array FileAttribute 0)
         parent (.toAbsolutePath (.toPath (io/file (:working-directory options))))
         root (Files/createTempDirectory parent "skill-demo-" attrs)
         skills (.resolve root "skill-catalog")
@@ -49,17 +51,31 @@
                "Give the plant name and one care tip in a single line.\n")
           :encoding "UTF-8")
     (println "Tool output above" (get-in config [:tools :large-output :max-size-bytes]) "bytes is saved to a file.")
-    (copilot/with-session [session client config]
-      (let [answer (basic-chat/ask session prompt)
-            entry (deref loaded 5000 nil)
-            [spill & others] (.listFiles (.toFile output))]
-        (when-not (false? (:enabled entry))
-          (throw (ex-info "The runtime did not report the demo skill as disabled" {})))
-        (when-not @called
-          (throw (ex-info "The model did not call big_output" {})))
-        (when-not (and spill (empty? others) (= (.length spill) (count payload))
-                       (= (slurp spill :encoding "UTF-8") payload))
-          (throw (ex-info "Expected one complete tool result in the configured output directory" {})))
-        (println "Disabled skill:" (:name entry))
-        (println "Verified" (.length spill) "bytes in" (.getAbsolutePath spill))
-        {:disabled-skill (:name entry) :spill-bytes (.length spill) :answer answer}))))
+    (copilot/with-client [client client-options]
+      (copilot/with-session [session client config]
+        (println "You:" prompt)
+        (let [answer (h/query!! session prompt)
+              entry (deref loaded 5000 nil)
+              [spill & others] (.listFiles (.toFile output))]
+          (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
+          (println "Assistant:" answer)
+          (when-not (false? (:enabled entry))
+            (throw (ex-info "The runtime did not report the demo skill as disabled" {})))
+          (when-not @called
+            (throw (ex-info "The model did not call big_output" {})))
+          (when-not (and spill (empty? others) (= (.length spill) (count payload))
+                         (= (slurp spill :encoding "UTF-8") payload))
+            (throw (ex-info "Expected one complete tool result in the configured output directory" {})))
+          (println "Disabled skill:" (:name entry))
+          (println "Verified" (.length spill) "bytes in" (.getAbsolutePath spill))
+          {:disabled-skill (:name entry) :spill-bytes (.length spill) :answer answer})))))
+
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))

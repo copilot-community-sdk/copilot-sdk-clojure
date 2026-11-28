@@ -936,8 +936,8 @@ Run the [session filesystem example](../../examples/session_filesystem.clj):
 The example gives a named session its own in-memory store, writes a timeline
 entry, then closes the session and client. A fresh client reads that entry
 from history. After both clients close, the example removes its store. No
-model call is needed. The [text-only provider](../../test/github/copilot_sdk/memory_fs_fixture.clj)
-is an offline fixture, not a production filesystem.
+model call is needed. Its text-only provider is an example, not a production
+filesystem.
 
 On the client, `:session-fs` requires string `:initial-cwd`,
 `:session-state-path`, and `:conventions` (`"posix"` or `"windows"`).

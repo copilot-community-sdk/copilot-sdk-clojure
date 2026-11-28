@@ -54,7 +54,7 @@ class Model(BaseHTTPRequestHandler):
         self.wfile.write(stream)
 
 
-def run(namespace, completion, expected_requests):
+def run(namespace, completion, expected_requests, with_state_dir=False):
     classifier = {("Darwin", "arm64"): "native-darwin-arm64",
                   ("Linux", "x86_64"): "native-linux-x64"}[platform.system(), platform.machine()]
     cp = subprocess.check_output(["clojure", "-Spath", "-M:examples:" + classifier], text=True).strip()
@@ -75,9 +75,12 @@ def run(namespace, completion, expected_requests):
             env = {"HOME": home, "USERPROFILE": home, "TMPDIR": home, "PATH": os.defpath,
                    "COPILOT_DEMO_BASE_URL": f"http://127.0.0.1:{port}/v1", "COPILOT_DEMO_MODEL": "probe-deployment",
                    "COPILOT_DEMO_PYTHON": sys.executable, "COPILOT_DEMO_OPENAI_KEY": "unused-test-value"}
-            subprocess.run(guard + [java, "--enable-native-access=ALL-UNNAMED", "-Dclojure.main.report=stderr",
-                                    "-Duser.home=" + home, "-Djava.io.tmpdir=" + home, "-cp", cp,
-                                    "clojure.main", "-m", namespace], cwd=home, env=env,
+            command = [java, "--enable-native-access=ALL-UNNAMED", "-Dclojure.main.report=stderr",
+                       "-Duser.home=" + home, "-Djava.io.tmpdir=" + home, "-cp", cp,
+                       "clojure.main", "-m", namespace]
+            if with_state_dir:
+                command.append(home)
+            subprocess.run(guard + command, cwd=home, env=env,
                            check=True, timeout=210)
             assert model.requests == expected_requests
         finally:
@@ -87,3 +90,8 @@ def run(namespace, completion, expected_requests):
 
 if __name__ == "__main__":
     run("fixtures.optional-smoke", completion, 7)
+    run("metadata-api", completion, 0, with_state_dir=True)
+    run("session-filesystem", completion, 0)
+    run("byok-provider", completion, 1, with_state_dir=True)
+    run("empty-mode", completion, 1, with_state_dir=True)
+    run("mcp-local-server-with-custom-tools", completion, 3, with_state_dir=True)

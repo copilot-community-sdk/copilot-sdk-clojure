@@ -1,15 +1,22 @@
 (ns permission-bash
   "Approve one exact Bash call in a fresh directory and reject a different command."
-  (:require [basic-chat]
-            [clojure.java.io :as io]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [copilot.sdk :as copilot])
+            [copilot.sdk :as copilot]
+            [copilot.sdk.helpers :as h])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
 (def ^:private hello "/usr/bin/printf 'Hello from Bash.\\n'")
 (def ^:private goodbye "/usr/bin/printf 'Goodbye from Bash.\\n'")
 (def ^:private refusal "Only the demo greeting is allowed.")
+
+(defn- ask [session prompt]
+  (println "You:" prompt)
+  (let [answer (h/query!! session prompt)]
+    (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
+    (println "Assistant:" answer)
+    answer))
 
 (defn- check-result! [session decisions dir]
   (let [history (copilot/await!! (copilot/history session))
@@ -54,16 +61,28 @@
                                      :handlers {:on-pre-tool-use check-call}}
                              :permissions {:on-request authorize})]
       (doseq [command [hello goodbye]]
-        (basic-chat/ask session (str "Call bash once with exactly this command and a short description. "
-                                     "Omit all optional arguments. Report the result; do not retry.\n" command)))
+        (ask session (str "Call bash once with exactly this command and a short description. "
+                          "Omit all optional arguments. Report the result; do not retry.\n" command)))
       (check-result! session @decisions dir))))
 
 (defn run
-  "Supply an isolated client and a demo-owned state directory. No user-supplied command is accepted."
-  [client options]
+  "Supply client options and a demo-owned state directory. No user-supplied command is accepted."
+  [client-options session-options]
   (when-not (.canExecute (io/file "/usr/bin/printf"))
     (throw (ex-info "This demo requires /usr/bin/printf." {})))
-  (let [parent (.toPath (io/file (:working-directory options)))
-        dir (Files/createTempDirectory parent "bash-demo-" (make-array FileAttribute 0))]
-    (try (exercise client options (.getCanonicalPath (.toFile dir)))
-         (finally (Files/delete dir)))))
+  (copilot/with-client [client client-options]
+    (let [parent (.toPath (io/file (:working-directory session-options)))
+          dir (Files/createTempDirectory parent "bash-demo-" (make-array FileAttribute 0))]
+      (try (exercise client session-options (.getCanonicalPath (.toFile dir)))
+           (finally (Files/delete dir))))))
+
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir
+                          :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))

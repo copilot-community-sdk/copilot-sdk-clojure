@@ -1,11 +1,18 @@
 (ns multi-agent
   "Run independent research turns in parallel, then pass their findings to an analyst and a writer."
-  (:require [basic-chat]
-            [clojure.string :as str]
-            [copilot.sdk :as copilot]))
+  (:require [clojure.string :as str]
+            [copilot.sdk :as copilot]
+            [copilot.sdk.helpers :as h]))
 
 (def default-topics
   ["functional programming benefits" "immutable data structures" "concurrent programming challenges"])
+
+(defn- ask [session prompt]
+  (println "You:" prompt)
+  (let [answer (h/query!! session prompt)]
+    (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
+    (println "Assistant:" answer)
+    answer))
 
 (defn- agent-options [options name prompt]
   (assoc options :tools {:available-tools []}
@@ -33,15 +40,26 @@
               (finish-research topics sessions)))]
     (open-sessions topics [])))
 
-(defn run [client options & topics]
+(defn run [client-options options & topics]
   (let [researcher (agent-options options "researcher" "Report one concise finding on the given topic.")
         analyst (agent-options options "analyst" "Identify patterns across the findings in two sentences.")
-        writer (agent-options options "writer" "Write a short executive summary of the analysis.")
-        findings (into [] (mapcat #(research-batch client researcher %))
-                       (partition-all 3 (or (seq topics) default-topics)))
-        report (str/join "\n" (map (fn [[topic finding]] (str topic ": " finding)) findings))
-        analysis (copilot/with-session [session client analyst]
-                   (basic-chat/ask session (str "Analyze these findings:\n" report)))
-        summary (copilot/with-session [session client writer]
-                  (basic-chat/ask session (str "Summarize this analysis:\n" analysis)))]
-    {:findings findings :analysis analysis :summary summary}))
+        writer (agent-options options "writer" "Write a short executive summary of the analysis.")]
+    (copilot/with-client [client client-options]
+      (let [findings (into [] (mapcat #(research-batch client researcher %))
+                           (partition-all 3 (or (seq topics) default-topics)))
+            report (str/join "\n" (map (fn [[topic finding]] (str topic ": " finding)) findings))
+            analysis (copilot/with-session [session client analyst]
+                       (ask session (str "Analyze these findings:\n" report)))
+            summary (copilot/with-session [session client writer]
+                      (ask session (str "Summarize this analysis:\n" analysis)))]
+        {:findings findings :analysis analysis :summary summary}))))
+
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))

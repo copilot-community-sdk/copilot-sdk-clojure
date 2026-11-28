@@ -1,7 +1,7 @@
 (ns github.copilot-sdk.interaction-example-fixture
   "Local model conversations for the interaction and pending-tool examples."
   (:require [clojure.data.json :as json]
-            [user-input]))
+            [user-input-stdin]))
 
 (defn- call [name arguments]
   [[{:role "assistant"
@@ -30,8 +30,8 @@
 (def ^:private style [{:question "Concise or verbose?" :choices ["concise" "verbose"]}
                       "User selected: concise" "Hello!"])
 
-(defn run-stdin [client options prompt]
-  (mapv (fn [line] (user-input/run-stdin client options prompt (constantly line))) ["Green" "Coral" nil]))
+(defn run-stdin [client-options options prompt]
+  (mapv (fn [line] (user-input-stdin/run client-options options prompt (constantly line))) ["Green" "Coral" nil]))
 
 (defn- parcel-model [requests]
   (let [{:keys [tools messages]} (peek requests)]

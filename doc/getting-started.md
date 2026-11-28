@@ -20,7 +20,8 @@ usage. Sign in with GitHub CLI (`gh auth login`) if the isolated runtime
 cannot find an account. It does not use the Copilot CLI's normal state
 directory or system keychain. Supply non-sensitive prompts. Use
 `./run-all-examples.sh --live` without a name to run the portable live suite
-with default prompts. See `examples/README.md` for the catalog.
+with default prompts. Each named demo has its own runnable source file; see
+`examples/README.md` for direct commands.
 
 For a credential-free smoke test, omit `--live`: `./run-all-examples.sh basic-chat`.
 The fixture explains how a rainbow forms and answers the follow-up with

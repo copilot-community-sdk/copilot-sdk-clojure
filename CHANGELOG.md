@@ -24,6 +24,9 @@ All notable changes to this project will be documented in this file. This change
   [migration guide](doc/guides/native-2x.md).
 
 ### Changed (examples)
+- Each named live demo now has a standalone source file with its own prompts
+  and resource scopes. The existing launcher and offline fixtures run the same
+  demo code.
 - `./run-all-examples.sh --live` runs the portable native demos with their
   default prompts. A name still selects one demo. Without `--live`, the
   runner uses local fixtures and never uses a signed-in account.

@@ -1,8 +1,8 @@
 (ns byok-provider
   "Use an explicit model catalog without signing in to GitHub Copilot."
-  (:require [basic-chat]
-            [clojure.string :as str]
-            [copilot.sdk :as copilot]))
+  (:require [clojure.string :as str]
+            [copilot.sdk :as copilot]
+            [copilot.sdk.helpers :as h]))
 
 (def default-prompt "What is 2+2? Answer in one sentence.")
 
@@ -40,10 +40,20 @@
 
 (defn run
   "Ask the model at the explicitly selected endpoint; local Ollama needs no key."
-  ([state-dir prompt] (run state-dir prompt basic-chat/run))
-  ([state-dir prompt demo]
+  ([state-dir] (run state-dir default-prompt))
+  ([state-dir prompt]
    (let [options (assoc (session-options (System/getenv)) :working-directory state-dir)]
      (println "Catalog model:" (:model options) "| deployment:" (get-in options [:inference :models 0 :wire-model]))
      (copilot/with-client [client {:mode :empty :base-directory state-dir
                                    :github {:use-logged-in-user? false}}]
-       (demo client options prompt)))))
+       (copilot/with-session [session client options]
+         (println "You:" prompt)
+         (let [answer (h/query!! session prompt)]
+           (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
+           (println "Assistant:" answer)
+           answer))))))
+
+(defn -main [state-dir & [prompt]]
+  (try
+    (run state-dir (or prompt default-prompt))
+    (finally (shutdown-agents))))

@@ -28,8 +28,9 @@
 (defn run
   "Pass client options, not an open handle. The three clients share only the
   isolated base directory; the two resumptions also need the saved request IDs."
-  [client-options options prompt]
-  (let [options (assoc options :tools {:available-tools ["custom:parcel_status"] :definitions [tool]})
+  [client-options options & [prompt]]
+  (let [prompt (or prompt default-prompt)
+        options (assoc options :tools {:available-tools ["custom:parcel_status"] :definitions [tool]})
         resume (assoc options :continue-pending-work? true)
         deadline (a/timeout 60000)
         [id permission-id call-id]
@@ -70,3 +71,13 @@
             (when (str/blank? answer) (throw (ex-info "The resumed turn ended without an answer" {})))
             (println "Assistant:" answer)
             answer))))))
+
+(defn -main [state-dir & args]
+  (try
+    (let [model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
+          options (cond-> {:working-directory state-dir :tools {:available-tools []}
+                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
+                    model (assoc :model model))
+          client-options {:mode :empty :base-directory state-dir :github {:use-logged-in-user? true}}]
+      (apply run client-options options args))
+    (finally (shutdown-agents))))
