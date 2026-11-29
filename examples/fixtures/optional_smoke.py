@@ -43,18 +43,26 @@ class Model(BaseHTTPRequestHandler):
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         delta, finish = self.server.completion(request)
         self.server.requests += 1
-        chunks = [{"id": "fixture", "object": "chat.completion.chunk", "created": 1,
-                   "model": request["model"], "choices": [{"index": 0, "delta": d, "finish_reason": f}]}
-                  for d, f in [(delta, None), ({}, finish)]]
-        stream = ("".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+        if request.get("stream"):
+            chunks = [{"id": "fixture", "object": "chat.completion.chunk", "created": 1,
+                       "model": request["model"], "choices": [{"index": 0, "delta": d, "finish_reason": f}]}
+                      for d, f in [(delta, None), ({}, finish)]]
+            body = ("".join("data: " + json.dumps(c) + "\n\n" for c in chunks) + "data: [DONE]\n\n").encode()
+            content_type = "text/event-stream"
+        else:
+            message = {"role": "assistant", "content": delta.get("content"), **{k: v for k, v in delta.items()
+                                                                                   if k == "tool_calls"}}
+            body = json.dumps({"id": "fixture", "object": "chat.completion", "created": 1, "model": request["model"],
+                               "choices": [{"index": 0, "message": message, "finish_reason": finish}]}).encode()
+            content_type = "application/json"
         self.send_response(200)
-        self.send_header("Content-Type", "text/event-stream")
-        self.send_header("Content-Length", str(len(stream)))
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(stream)
+        self.wfile.write(body)
 
 
-def run(namespace, completion, expected_requests, with_state_dir=False, check_no_gh=False):
+def run(namespace, completion, expected_requests, expected_output=(), check_no_gh=False):
     classifier = {("Darwin", "arm64"): "native-darwin-arm64",
                   ("Linux", "x86_64"): "native-linux-x64"}[platform.system(), platform.machine()]
     cp = subprocess.check_output(["clojure", "-Spath", "-M:examples:" + classifier], text=True).strip()
@@ -85,11 +93,13 @@ def run(namespace, completion, expected_requests, with_state_dir=False, check_no
             command = [java, "--enable-native-access=ALL-UNNAMED", "-Dclojure.main.report=stderr",
                        "-Duser.home=" + home, "-Djava.io.tmpdir=" + home, "-cp", cp,
                        "clojure.main", "-m", namespace]
-            if with_state_dir:
-                command.append(".")
-            subprocess.run(guard + command, cwd=home, env=env,
-                           check=True, timeout=210)
+            result = subprocess.run(guard + command, cwd=home, env=env, stdout=subprocess.PIPE,
+                                    text=True, timeout=210)
+            print(result.stdout, end="")
+            result.check_returncode()
             assert model.requests == expected_requests
+            for line in expected_output:
+                assert line in result.stdout, f"{namespace} did not print {line!r}"
             if check_no_gh:
                 assert not (Path(home) / "gh-calls").exists(), "The example invoked GitHub CLI"
         finally:
@@ -98,11 +108,10 @@ def run(namespace, completion, expected_requests, with_state_dir=False, check_no
 
 
 if __name__ == "__main__":
-    run("fixtures.optional-smoke", completion, 7)
-    run("metadata-api", completion, 0, with_state_dir=True, check_no_gh=True)
-    run("elicitation-provider", completion, 0, with_state_dir=True, check_no_gh=True)
+    run("fixtures.optional-smoke", completion, 0)
+    run("metadata-api", completion, 0, check_no_gh=True)
+    run("elicitation-provider", completion, 0, check_no_gh=True)
     run("session-filesystem", completion, 0)
-    run("byok-provider", completion, 1, with_state_dir=True)
-    run("empty-mode", completion, 1, with_state_dir=True)
-    run("mcp-local-server", completion, 2, with_state_dir=True)
-    run("mcp-local-server-with-custom-tools", completion, 3, with_state_dir=True)
+    run("byok-provider", completion, 1, ["Assistant: 2 + 2 is 4."])
+    run("mcp-local-server", completion, 2, ["Assistant: garden.md\nweather.csv"])
+    run("mcp-local-server-with-custom-tools", completion, 3, ["Assistant: 2 files: garden.md, weather.csv."])

@@ -1,7 +1,10 @@
 (ns session-filesystem
-  "Store a session journal in an application-owned, in-memory filesystem."
+  "Store session state in a filesystem that the application provides. The
+  first client writes a timeline entry; a second client reads it back. No
+  model turn is needed, so no account is needed."
   (:require [clojure.string :as str]
-            [copilot.sdk :as copilot])
+            [copilot.sdk :as copilot]
+            [copilot.sdk.tool-set :as tool-set])
   (:import [java.nio.charset StandardCharsets]
            [java.time Instant]))
 
@@ -57,37 +60,27 @@
                                      (map (fn [path] [(str dest (subs path (count src))) (get nodes path)]))
                                      from)))))}))
 
-(defn run [options]
-  (let [tree (atom {"/" nil})
-        provider (memory-provider tree)
-        client-options {:mode :empty :github {:use-logged-in-user? false}
-                        :session-fs {:initial-cwd "/" :session-state-path "/session" :conventions "posix"}}
-        options (assoc options :working-directory "/" :tools {:available-tools []}
-                       :state {:create-session-fs-provider provider})
-        message "Stored in the application's session filesystem."]
-    (try
-      (let [id (copilot/with-client [client client-options]
-                 (copilot/with-session [session client (assoc options :name "Filesystem example")]
-                   (copilot/await!! (copilot/log! session message))
-                   (copilot/session-id session)))]
-        (println "Wrote a timeline entry for session:" id)
-        (when-not ((:exists provider) "/session/events.jsonl")
-          (throw (ex-info "No journal in the application store" {:session-id id})))
-        ;; A fresh runtime must read the first client's journal from the provider.
-        (copilot/with-client [client client-options]
-          (copilot/with-resumed-session [session client id options]
-            (let [history (copilot/await!! (copilot/history session))]
-              (when-not (some #(and (= :copilot/session.info (:type %))
-                                    (= message (get-in % [:data :message]))) history)
-                (throw (ex-info "The saved timeline entry was not restored" {:session-id id})))
-              (println "Read from a fresh client:" message)))))
-      (finally
-        ;; Both clients have closed. The application owns this single-session store.
-        ((:rm provider) "/session" true true)))
-    (println "Removed the example's in-memory session store.")
-    {:restored? true :cleaned? (= @tree {"/" nil})}))
+(def store (memory-provider (atom {"/" nil})))
+
+;; Without :base-directory, the SDK gives the runtime a private temporary home.
+(def client-options
+  {:mode :empty :session-fs {:initial-cwd "/" :session-state-path "/session" :conventions "posix"}})
+
+;; tool-set/isolated allows only built-in tools that do no host I/O.
+(def session-options
+  {:tools {:available-tools tool-set/isolated}
+   :state {:create-session-fs-provider store}})
 
 (defn -main []
-  (try
-    (run {})
-    (finally (shutdown-agents))))
+  (let [message "Stored in the application's session filesystem."
+        id (copilot/with-client [client client-options]
+             (copilot/with-session [session client (assoc session-options :name "Filesystem example")]
+               (copilot/await!! (copilot/log! session message))
+               (copilot/session-id session)))]
+    (println "Wrote a timeline entry for session" id)
+    (println "Journal in the store:" ((:exists store) "/session/events.jsonl"))
+    (copilot/with-client [client client-options]
+      (copilot/with-resumed-session [session client id session-options]
+        (doseq [event (copilot/await!! (copilot/history session))
+                :when (= :copilot/session.info (:type event))]
+          (println "Read from a new client:" (get-in event [:data :message])))))))

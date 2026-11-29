@@ -9,15 +9,15 @@ case "$(uname -s)/$(uname -m)" in
 esac
 if [[ ${1-} == --live ]]; then
   shift
-  state_dir=$(mktemp -d "${TMPDIR:-/tmp}/copilot-sdk-demo.XXXXXXXX")
-  trap 'rm -rf -- "$state_dir"' EXIT
-  # Remove the private state only after the JVM and its native workers exit.
-  clojure -J--enable-native-access=ALL-UNNAMED -J-Dclojure.main.report=stderr \
-    "-M:examples:$platform" -m live-examples "$state_dir" "$@"
-  exit
+  if (( $# > 1 )); then
+    echo "Usage: $0 --live [EXAMPLE] (see examples/README.md)" >&2; exit 2
+  fi
+  # Examples keep their session state in target/copilot-demo.
+  exec clojure -J--enable-native-access=ALL-UNNAMED -J-Dclojure.main.report=stderr \
+    "-M:examples:$platform" -m "${1:-live-examples}"
 fi
 if (( $# > 1 )); then
-  echo "Usage: $0 [EXAMPLE] or $0 --live [DEMO [PROMPT ...]] (see examples/README.md)" >&2; exit 2
+  echo "Usage: $0 [EXAMPLE] or $0 --live [EXAMPLE] (see examples/README.md)" >&2; exit 2
 fi
 mkdir -p target/example-work
 exec clojure -J--enable-native-access=ALL-UNNAMED -J-Dclojure.main.report=stderr "-J-Djava.io.tmpdir=$PWD/target/example-work" \

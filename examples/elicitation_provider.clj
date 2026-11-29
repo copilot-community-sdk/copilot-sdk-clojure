@@ -1,52 +1,31 @@
 (ns elicitation-provider
-  "Serve an application form in-process. No model, browser, or stdin is needed."
+  "Answer a form request in application code. The application fills only its
+  own form and declines everything else, including forms from other sources
+  and requests to open a URL. No model turn is needed, so no account is needed."
   (:require [clojure.core.async :as a]
             [copilot.sdk :as copilot]))
 
-(def ^:private form
+(def form
   {:message "Choose a color for the sample card."
    :requested-schema {:type "object" :properties {:color {:type "string" :enum ["Blue" "Green"]}}}})
 
-(defn handle-request [{:keys [message mode requested-schema url elicitation-source]}]
-  (cond
-    (or (some? url) (#{"url" :url} mode))
-    (do (println "Declined a URL request. No browser was opened.")
-        {:action :decline})
+(defn handle-request [{:keys [message requested-schema elicitation-source url]}]
+  (if (and (nil? url) (nil? elicitation-source)
+           (= form {:message message :requested-schema requested-schema}))
+    {:action :accept :content {"color" "Blue"}}
+    (do (println "Declined:" message)
+        {:action :decline})))
 
-    (and (nil? elicitation-source) (or (nil? mode) (#{"form" :form} mode))
-         (= message (:message form)) (= requested-schema (:requested-schema form)))
-    (do (println "Form:" message)
-        {:action :accept :content {"color" "Blue"}})
-
-    :else {:action :decline}))
-
-(defn run [client-options session-options]
-  (let [served? (atom false)
-        accept-card (fn [ctx]
-                      (let [answer (handle-request ctx)]
-                        (when (= :accept (:action answer)) (reset! served? true))
-                        answer))]
-    (copilot/with-client [client client-options]
-      (copilot/with-session
-        [session client (assoc session-options :tools {:available-tools []}
-                               :interaction {:on-elicitation-request accept-card})]
-        ;; Detaching the session on timeout also abandons the unanswered form.
-        (let [reply (copilot/elicit! session form)
-              [result port] (a/alts!! [reply (a/timeout 10000)] :priority true)]
-          (when-not (= port reply)
-            (throw (ex-info "The host did not answer the card form" {})))
-          (when-let [error (:error result)] (throw error))
-          (when-not (and @served? (= (:ok result) {:action :accept :content {"color" "Blue"}}))
-            (throw (ex-info "The demo provider did not fill the card form" {})))
-          (println "Card color:" (get-in result [:ok :content "color"]))
-          (:ok result))))))
-
-(defn -main [state-dir & args]
-  (try
-    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
-          options {:working-directory state-dir :tools {:available-tools []}
-                   :enable-config-discovery? false :github {:telemetry-enabled? false}}
-          client-options {:mode :empty :base-directory state-dir
-                          :github {:use-logged-in-user? false}}]
-      (apply run client-options options args))
-    (finally (shutdown-agents))))
+(defn -main []
+  (copilot/with-client [client {:mode :empty :base-directory "target/copilot-demo"}]
+    (copilot/with-session [session client {:tools {:available-tools []}
+                                           :interaction {:on-elicitation-request handle-request}}]
+      ;; elicit! waits for an answer without a timer, so bound the wait here.
+      ;; Leaving the session scope abandons an unanswered form.
+      (let [reply (copilot/elicit! session form)
+            [result port] (a/alts!! [reply (a/timeout 10000)])]
+        (when-not (= port reply)
+          (throw (ex-info "The form was not answered in time" {})))
+        (when-let [error (:error result)] (throw error))
+        (let [{:keys [action content]} (:ok result)]
+          (println "Form:" (name action) "| color:" (get content "color")))))))

@@ -1,10 +1,9 @@
 (ns byok-provider
-  "Use an explicit model catalog without signing in to GitHub Copilot."
+  "Use your own model endpoint instead of a GitHub Copilot account. A named
+  provider and model catalog select the endpoint; the client does not sign in.
+  Set COPILOT_DEMO_BASE_URL, COPILOT_DEMO_MODEL and the provider's key variable."
   (:require [clojure.string :as str]
-            [copilot.sdk :as copilot]
             [copilot.sdk.helpers :as h]))
-
-(def default-prompt "What is 2+2? Answer in one sentence.")
 
 (defn- required [env k]
   (let [value (get env k)]
@@ -35,28 +34,13 @@
     {:model (str provider-name "/chat")
      :inference {:providers [(assoc provider :base-url url)]
                  :models [{:provider provider-name :id "chat" :model-id model :wire-model model}]}
-     :tools {:available-tools []} :events {:streaming? true}
-     :enable-config-discovery? false :github {:capi {:enabled? false}}}))
+     :tools {:available-tools []} :github {:capi {:enabled? false}}}))
 
-(defn run
-  "Ask the model at the explicitly selected endpoint; local Ollama needs no key."
-  ([state-dir] (run state-dir default-prompt))
-  ([state-dir prompt]
-   (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
-         options (assoc (session-options (System/getenv)) :working-directory state-dir)]
-     (println "Catalog model:" (:model options) "| deployment:" (get-in options [:inference :models 0 :wire-model]))
-     (copilot/with-client [client {:mode :empty :base-directory state-dir
-                                   :github {:use-logged-in-user? false}}]
-       (copilot/with-session [session client options]
-         (println "You:" prompt)
-         (let [answer (h/query!! session prompt)]
-           (when (str/blank? answer) (throw (ex-info "The model returned no chat answer" {})))
-           (println "Assistant:" answer)
-           answer))))))
-
-(defn -main
-  ([state-dir] (-main state-dir default-prompt))
-  ([state-dir prompt]
-   (try
-     (run state-dir prompt)
-     (finally (shutdown-agents)))))
+(defn -main []
+  (let [options (session-options (System/getenv))
+        prompt "What is 2+2? Answer in one sentence."]
+    (println "Model:" (:model options))
+    (println "You:" prompt)
+    (println "Assistant:" (h/query-once!! {:client {:mode :empty :base-directory "target/copilot-demo"}
+                                           :session options}
+                                          prompt))))

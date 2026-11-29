@@ -27,6 +27,17 @@
                     "data: [DONE]\n\n")
                StandardCharsets/UTF_8)))
 
+(defn- completion-body
+  "The same reply as completion-stream, for a request without streaming."
+  [deltas finish]
+  (let [content (apply str (keep :content deltas))
+        calls (into [] (mapcat :tool_calls) deltas)]
+    (.getBytes (json/write-str {:id "fixture-1" :object "chat.completion" :created 1 :model "probe-deployment"
+                                :choices [{:index 0 :finish_reason finish
+                                           :message (cond-> {:role "assistant" :content (not-empty content)}
+                                                      (seq calls) (assoc :tool_calls calls))}]})
+               StandardCharsets/UTF_8)))
+
 (defn- model-handler [requests reply ^CompletableFuture failure]
   (reify HttpHandler
     (handle [_ exchange]
@@ -41,8 +52,11 @@
             (let [request (json/read (io/reader (.getRequestBody exchange) :encoding "UTF-8")
                                      :key-fn keyword)
                   history (swap! requests conj request)
-                  response (apply completion-stream (reply history))]
-              (.set (.getResponseHeaders exchange) "Content-Type" "text/event-stream")
+                  [deltas finish] (reply history)
+                  [content-type ^bytes response] (if (:stream request)
+                                                   ["text/event-stream" (completion-stream deltas finish)]
+                                                   ["application/json" (completion-body deltas finish)])]
+              (.set (.getResponseHeaders exchange) "Content-Type" content-type)
               (.sendResponseHeaders exchange 200 (alength response))
               (.write (.getResponseBody exchange) response))))
         (catch Throwable error
@@ -55,7 +69,23 @@
      (str "(version 1)(allow default)(deny process-fork)(deny network*)"
           "(allow network-outbound (remote ip \"localhost:" port "\"))")]))
 
-(defn- run-application! [^Path home port main-args ^CompletableFuture failure]
+(defn- echo-lines!
+  "Print the application's output as it arrives and keep its lines."
+  [^Process process]
+  (let [lines (atom [])
+        out *out*
+        thread (Thread. ^Runnable
+                (fn []
+                  (binding [*out* out]
+                    (with-open [reader (io/reader (.getInputStream process) :encoding "UTF-8")]
+                      (doseq [line (line-seq reader)]
+                        (swap! lines conj line)
+                        (println line))))))]
+    (.setDaemon thread true)
+    (.start thread)
+    [thread lines]))
+
+(defn- run-application! [^Path home port main-args stdin ^CompletableFuture failure]
   (let [classpath (->> (str/split (System/getProperty "java.class.path")
                                   (re-pattern (java.util.regex.Pattern/quote File/pathSeparator)))
                        (map #(.getAbsolutePath (io/file %)))
@@ -68,39 +98,49 @@
                         main-args [(str "http://127.0.0.1:" port "/v1") prompt])
         builder (doto (ProcessBuilder. ^java.util.List (vec command))
                   (.directory (.toFile home))
-                  (.inheritIO))]
+                  (.redirectError java.lang.ProcessBuilder$Redirect/INHERIT))]
     (doto (.environment builder)
       (.clear)
       (.putAll (merge (select-keys (into {} (System/getenv)) ["SystemRoot"])
                       {"HOME" (str home) "USERPROFILE" (str home) "TMPDIR" (str home)
                        "TEMP" (str home) "TMP" (str home)
                        "PATH" (str (.resolve home "no-programs"))})))
-    (let [process (.start builder)]
+    (let [process (.start builder)
+          [reader lines] (echo-lines! process)
+          result (.toFile (.resolve home "result.edn"))]
       (teardown/with-cleanup
         #(when (.isAlive process)
            (.destroyForcibly process)
            (when-not (.waitFor process 5 TimeUnit/SECONDS)
              (throw (ex-info "Offline application did not stop" {}))))
+        (with-open [in (.getOutputStream process)]
+          (.write in (.getBytes (str stdin) StandardCharsets/UTF_8)))
         (.get (CompletableFuture/anyOf
                (into-array CompletableFuture [failure (.onExit process)]))
               90 TimeUnit/SECONDS)
         (when-not (zero? (.exitValue process))
           (throw (ex-info "Offline application failed" {:exit (.exitValue process)})))
-        (edn/read-string (slurp (.toFile (.resolve home "result.edn"))))))))
+        (.join ^Thread reader 5000)
+        {:event (when (.isFile result) (edn/read-string (slurp result)))
+         :output @lines}))))
 
 (defn exercise-turn!
-  "Run an application with an empty home. The model maps requests so far to [deltas finish-reason]."
-  [main-args reply]
-  (let [home (Files/createTempDirectory "copilot-native-turn-" (make-array FileAttribute 0))]
-    (teardown/with-cleanup
-      #(with-open [paths (Files/walk home (make-array java.nio.file.FileVisitOption 0))]
-         (doseq [path (reverse (iterator-seq (.iterator paths)))]
-           (Files/delete path)))
-      (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
-            requests (atom [])
-            failure (CompletableFuture.)]
-        (teardown/with-cleanup #(.stop server 0)
-          (.createContext server "/" (model-handler requests reply failure))
-          (.start server)
-          (let [event (run-application! home (.getPort (.getAddress server)) main-args failure)]
-            {:event event :requests @requests}))))))
+  "Run an application with an empty home. The model maps requests so far to
+  [deltas finish-reason]. Return the application's result.edn as :event, its
+  standard output lines as :output, and the model requests. Optional :stdin
+  is the complete standard input; otherwise the application reads EOF."
+  ([main-args reply] (exercise-turn! main-args reply {}))
+  ([main-args reply {:keys [stdin]}]
+   (let [home (Files/createTempDirectory "copilot-native-turn-" (make-array FileAttribute 0))]
+     (teardown/with-cleanup
+       #(with-open [paths (Files/walk home (make-array java.nio.file.FileVisitOption 0))]
+          (doseq [path (reverse (iterator-seq (.iterator paths)))]
+            (Files/delete path)))
+       (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+             requests (atom [])
+             failure (CompletableFuture.)]
+         (teardown/with-cleanup #(.stop server 0)
+           (.createContext server "/" (model-handler requests reply failure))
+           (.start server)
+           (assoc (run-application! home (.getPort (.getAddress server)) main-args stdin failure)
+                  :requests @requests)))))))

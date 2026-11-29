@@ -31,5 +31,9 @@
             [[{:role "assistant" :content bridge-answer}] "stop"]))))
 
 (def recipe
-  [model 3 {:answer bridge-answer
-            :hooks #{:session-start :prompt :pre-tool :post-tool :subagent-start :subagent-stop :agent-stop :session-end}}])
+  {:model model :requests 3
+   ;; Hooks run concurrently, so their lines can appear in any order.
+   :unordered? true
+   :output [#"Hook session-start: .+" "Hook prompt: added the audience brief" "Hook pre-tool: task"
+            "Hook post-tool: task" "Hook subagent-start: reader" "Hook subagent-stop: reader"
+            #"Hook agent-stop: .+" #"Hook session-end: .+" (str "Assistant: " bridge-answer)]})

@@ -1,14 +1,15 @@
 (ns offline-examples
-  "Run the examples with the repository's local model and isolated application JVM."
+  "Run each example's unchanged -main offline. A child JVM points every client
+  and session at a local model, then this runner checks the printed lines and
+  the model requests."
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
+            [fixtures.local-model :as local-model]
             [github.copilot-sdk.command-example-fixture :as command-host]
             [github.copilot-sdk.config-example-fixture :as config-fixture]
             [github.copilot-sdk.interaction-example-fixture :as interaction]
             [github.copilot-sdk.lifecycle-example-fixture :as lifecycle]
             [github.copilot-sdk.native-offline-fixture :as fixture]
-            [live-examples :as live]
-            [session-filesystem]
             [structured-output]))
 
 (defn- reply [start & fragments]
@@ -22,7 +23,7 @@
     1 (reply rainbow)
     2 (let [messages (:messages (peek requests))]
         (when-not (and (some #(and (= "assistant" (:role %)) (= rainbow (:content %))) messages)
-                       (str/includes? (:content (peek messages)) (last (get live/demos "basic-chat"))))
+                       (str/includes? (:content (peek messages)) "Name one condition from your answer"))
           (throw (ex-info "The chat follow-up lost its conversation history" {})))
         (reply rainbow-follow-up))))
 
@@ -75,7 +76,7 @@
 (defn- manifest-model [requests]
   (let [messages (:messages (peek requests))]
     (case (count requests)
-      1 (do (when-not (str/includes? (:content (peek messages)) "sample-deps-")
+      1 (do (when-not (str/includes? (:content (peek messages)) "sample-deps.edn")
               (throw (ex-info "The model did not receive the file path" {})))
             [[{:role "assistant" :tool_calls [{:index 0 :id "read-manifest" :type "function"
                                                :function {:name "read_attachment" :arguments "{}"}}]}] "tool_calls"])
@@ -99,101 +100,156 @@
                     {:effort (:reasoning_effort (peek requests))})))
   (reply "30. The differences are 4, 6, 8, then 10."))
 
-(defn- lookup-model [languages requests]
+(defn- lookup-model
+  "Each case is [argument expected-result]: call lookup_language with the
+  argument, check the tool result, then repeat that result as the answer."
+  [cases requests]
   (let [n (count requests)
-        language (nth languages (quot (dec n) 2))
+        [language expected] (nth cases (quot (dec n) 2))
         id (str "lookup-" language)
         message (peek (:messages (peek requests)))]
     (if (odd? n)
-      (do (when-not (str/includes? (:content message) language)
+      (do (when-not (str/includes? (str/lower-case (:content message)) (str/lower-case language))
             (throw (ex-info "The model did not receive the lookup request" {:language language})))
           [[{:role "assistant" :tool_calls [{:index 0 :id id :type "function"
                                              :function {:name "lookup_language"
-                                                        :arguments (json/write-str {:language (if (= "private" language)
-                                                                                                "PRIVATE" language)})}}]}]
+                                                        :arguments (json/write-str {:language language})}}]}]
            "tool_calls"])
-      (let [expected ({"clojure" "Lisp" "python" "general-purpose" "rust" "ownership"
-                       "unlisted" "No entry" "private" "private catalog is not available"} language)]
-        (when-not (and (= "tool" (:role message)) (= (:tool_call_id message) id) (str/includes? (:content message) expected))
-          (throw (ex-info "Unexpected model-facing tool result" {:language language :content (:content message)})))
-        (reply (if (= language "private") "The private catalog is not available." (:content message)))))))
+      (do (when-not (and (= "tool" (:role message)) (= (:tool_call_id message) id)
+                         (str/includes? (:content message) expected))
+            (throw (ex-info "Unexpected model-facing tool result" {:language language :content (:content message)})))
+          (reply (:content message))))))
 
-(defn- stream-recipe [& fragments]
+(defn- streamed
+  "A recipe for an example that prints streamed text, then the final message."
+  [& fragments]
   (let [text (apply str fragments)]
-    [(constantly (apply reply fragments)) 1 {:streamed text :final text}]))
+    {:model (fn [requests]
+              (when-not (:stream (peek requests))
+                (throw (ex-info "The example did not request streaming" {})))
+              (apply reply fragments))
+     :requests 1
+     :output [text (str "Final: " text)]}))
 
 (defn- no-model [_] (throw (ex-info "This example does not need a model" {})))
 
+(def ^:private two-models
+  {:client {:models {:on-list (fn [] [{:id "fixture/chat" :name "Fixture" :capabilities {}
+                                       :supported-reasoning-efforts ["low"]}
+                                      {:id "fixture/other" :name "Second" :capabilities {}}])}}
+   :models [{:provider "fixture" :id "other" :model-id "gpt-4o" :wire-model "second-deployment"}]})
+
+(def ^:private note-output
+  ["Summary: The beta opens Friday." "Action: Kim will send invitations." "Action: Lee will update the guide."])
+
+;; :output lists the lines (strings) or patterns that the example must print,
+;; in order unless :unordered?. :client is merged into the client options;
+;; :session and :resume are functions of the session options. :example names
+;; the example when one example has several recipes.
 (def ^:private recipes
   (merge
-   (sorted-map "basic-chat" [chat-model 2 rainbow-follow-up]
-               "file-attachments" [manifest-model 2 "org.clojure/data.json"]
-               "file-selection" [attachment-model 1 "Lemon thyme."]
-               "lifecycle-hooks" lifecycle/recipe
-               "metadata-api" [no-model 0 :found-and-deleted]
-               "model-switch" [switched-model 2 "Maple Lantern"]
-               "permission-policy" [(partial lookup-model ["private"]) 2 "The private catalog is not available."]
-               "query" [independent-model 1 "Tokyo."]
-               "query-multi" [independent-model 3 ["4." "Tokyo." "William Shakespeare."]]
-               "query-streaming" (stream-recipe "An immutable value never changes. " "An update gives you a new value.")
-               "query-async" (stream-recipe "Why do programmers prefer dark mode? " "Because light attracts bugs.")
-               "reasoning-effort" [reasoning-model 1 "30. The differences are 4, 6, 8, then 10."]
-               "session-events" (stream-recipe "A compass needle is a small magnet. " "It aligns with Earth's magnetic field. "
-                                               "Its north end points toward magnetic north.")
-               "session-filesystem" [no-model 0 {:restored? true :cleaned? true}]
-               "session-resume" [recall-model 2 "PINEAPPLE"]
-               "structured-answer" [answer-model 1 {"answer" "Paris" "confidence" 0.95M}]
-               "structured-output" [note-model 1 extracted-note]
-               "structured-output-primitive" [note-model 1 extracted-note]
-               "tool-integration" [(partial lookup-model ["clojure" "python" "rust" "unlisted"]) 8
-                                   ["Clojure is a Lisp that runs on the JVM." "Python is a general-purpose language."
-                                    "Rust checks ownership at compile time." "No entry in the example catalog."]])
+   (sorted-map
+    "basic-chat" {:model chat-model :requests 2
+                  :output [(str "Assistant: " rainbow) (str "Assistant: " rainbow-follow-up)]}
+    "commands" {:run command-host/run}
+    "elicitation-url" {:run command-host/run-url}
+    "file-attachments" {:model manifest-model :requests 2
+                        :output ["Tool read_attachment: sample-deps.edn" "Assistant: org.clojure/data.json"]}
+    "file-selection" {:model attachment-model :requests 1 :output ["Assistant: Lemon thyme."]}
+    "lifecycle-hooks" lifecycle/recipe
+    "metadata-api" {:model no-model :requests 0
+                    :output [#"Runtime: .+ \| protocol: 4" "Saved sessions: 1"
+                             #"Session .+ \| last modified: .+" #"Deleted session .+"]}
+    "model-switch" (merge two-models {:model switched-model :requests 2
+                                      :output ["Model: fixture/chat" "Assistant: Maple Lantern"
+                                               "Model: fixture/other" "Assistant: Maple Lantern"]})
+    "permission-policy" {:model (partial lookup-model [["PRIVATE" "The private catalog is not available."]]) :requests 2
+                         :output ["Permission: rejected lookup_language for PRIVATE"
+                                  #"Assistant: .*The private catalog is not available.*"]}
+    "query" {:model independent-model :requests 1 :output ["Assistant: Tokyo."]}
+    "query-async" (streamed "Why do programmers prefer dark mode? " "Because light attracts bugs.")
+    "query-multi" {:model independent-model :requests 3
+                   :output ["Assistant: 4." "Assistant: Tokyo." "Assistant: William Shakespeare."]}
+    "query-streaming" (streamed "An immutable value never changes. " "An update gives you a new value.")
+    "reasoning-effort" (merge two-models {:model reasoning-model :requests 1
+                                          :output ["Model: fixture/chat | reasoning effort: low"
+                                                   "Assistant: 30. The differences are 4, 6, 8, then 10."]})
+    "session-events" (let [{:keys [model]} (streamed "A compass needle is a small magnet. "
+                                                     "It aligns with Earth's magnetic field.")]
+                       {:model model :requests 1
+                        :output ["Event: user.message" #"Text deltas: [1-9][0-9]*"
+                                 "Final: A compass needle is a small magnet. It aligns with Earth's magnetic field."]})
+    "session-filesystem" {:model no-model :requests 0
+                          :output ["Journal in the store: true"
+                                   "Read from a new client: Stored in the application's session filesystem."]}
+    ;; Without recovery, resume must read the saved conversation as it is.
+    "session-resume" {:model recall-model :requests 2 :resume #(assoc % :allow-transcript-recovery? false)
+                      :output ["Assistant: PINEAPPLE" #"Resumed session: .+" "Assistant: PINEAPPLE"]}
+    "structured-answer" {:model answer-model :requests 1 :output ["Answer: Paris | confidence: 0.95"]}
+    "structured-output" {:model note-model :requests 1 :output note-output}
+    "structured-output-primitive" {:model note-model :requests 1 :output note-output}
+    "tool-integration" {:model (partial lookup-model [["Clojure" "Lisp"] ["Rust" "ownership"] ["COBOL" "No entry"]])
+                        :requests 6
+                        :output ["Tool lookup_language: Clojure" "Assistant: Clojure is a Lisp that runs on the JVM."
+                                 "Assistant: Rust checks ownership at compile time."
+                                 "Assistant: No entry in the example catalog."]})
    interaction/recipes config-fixture/recipes))
 
-(defn- exercise! [recipe]
-  (println "\nOffline smoke:" recipe)
-  (case recipe
-    "commands" (command-host/run)
-    "elicitation-url" (command-host/run-url)
-    (let [[model request-count expected] (get recipes recipe)
-          {:keys [event requests]}
-          (fixture/exercise-turn! ["-m" "offline-examples" "--fixture-child" recipe] model)]
-      (when-not (and (= event expected) (= request-count (count requests)))
-        (throw (ex-info "Unexpected offline example result"
-                        {:recipe recipe :expected expected :actual event :requests (count requests)})))))
-  (println "PASS:" recipe))
+(defn- printed? [expected line]
+  (if (string? expected) (= expected line) (re-matches expected line)))
 
-(defn- run-child! [recipe base-url _]
-  (let [options {:model "fixture/chat" :tools {:available-tools []} :events {:streaming? true}
-                 :working-directory (System/getenv "HOME")
-                 :github {:capi {:enabled? false}}
-                 :inference {:providers [{:name "fixture" :provider-type :openai :base-url base-url}]
-                             :models [{:provider "fixture" :id "chat" :model-id "gpt-4o"
-                                       :wire-model "probe-deployment"}]}}
-        options (cond-> options
-                  (= recipe "model-switch") (update-in [:inference :models] conj {:provider "fixture" :id "other"
-                                                                                  :model-id "gpt-4o" :wire-model "second-deployment"}))
-        client-options (cond-> {:mode :empty :base-directory (System/getenv "HOME") :github {:use-logged-in-user? false}}
-                         (#{"reasoning-effort" "model-switch"} recipe)
-                         (assoc :models {:on-list (fn [] [{:id "fixture/chat" :name "Fixture" :capabilities {}
-                                                           :supported-reasoning-efforts ["low"]}
-                                                          {:id "fixture/other" :name "Second" :capabilities {}}])}))
-        [run & prompts] (or (get live/demos recipe) (get live/named-demos recipe))
-        result (case recipe
-                 "session-filesystem" (session-filesystem/run options)
-                 (apply (case recipe
-                          "user-input-stdin" interaction/run-stdin
-                          "multi-agent" config-fixture/parallel-research
-                          run) client-options options prompts))]
-    (spit "result.edn" (pr-str result))))
+(defn- missing-output
+  "Return the expected lines that the example did not print."
+  [lines expected unordered?]
+  (if unordered?
+    (remove (fn [e] (some #(printed? e %) lines)) expected)
+    (loop [lines lines expected expected]
+      (cond
+        (empty? expected) []
+        (empty? lines) expected
+        (printed? (first expected) (first lines)) (recur (rest lines) (rest expected))
+        :else (recur (rest lines) expected)))))
+
+(defn- exercise! [name]
+  (println "\nOffline smoke:" name)
+  (let [{:keys [run model requests output stdin unordered?]} (get recipes name)]
+    (if run
+      (run)
+      (let [result (fixture/exercise-turn! ["-m" "offline-examples" "--fixture-child" name] model {:stdin stdin})
+            missing (missing-output (:output result) output unordered?)]
+        (when (or (seq missing) (not= requests (count (:requests result))))
+          (throw (ex-info "Unexpected offline example result"
+                          {:example name :missing (mapv str missing)
+                           :requests (count (:requests result)) :expected-requests requests}))))))
+  (println "PASS:" name))
+
+(defn- use-local-model
+  "Replace the account in session options with the local model. Keep the
+  example's own choices, such as streaming and the selected model."
+  [base-url models options]
+  (cond-> (-> options
+              (update :inference merge {:providers [{:name "fixture" :provider-type :openai :base-url base-url}]
+                                        :models (into [{:provider "fixture" :id "chat" :model-id "gpt-4o"
+                                                        :wire-model "probe-deployment"}]
+                                                      models)})
+              (assoc-in [:github :capi :enabled?] false))
+    (not (contains? options :model)) (assoc :model "fixture/chat")))
+
+(defn- run-child! [name base-url _prompt]
+  (let [{:keys [example client session resume models check]} (get recipes name)
+        session (comp (or session identity) (partial use-local-model base-url models))]
+    (local-model/install!
+     {:client #(merge (assoc-in % [:github :use-logged-in-user?] false) client)
+      :session session
+      :resume (comp (or resume identity) session)})
+    ((requiring-resolve (symbol (or example name) "-main")))
+    (when check (check))))
 
 (defn -main [& args]
   (try
-    (let [names (concat (map first (live/selected nil nil))
-                        ["session-filesystem" "commands" "elicitation-url" "user-input-stdin" "structured-output-primitive"])]
-      (cond
-        (empty? args) (run! exercise! names)
-        (and (= 1 (count args)) (some #{(first args)} names)) (exercise! (first args))
-        (and (= 4 (count args)) (= "--fixture-child" (first args))) (apply run-child! (rest args))
-        :else (throw (ex-info "Expected an example name or no arguments" {:recipes names}))))
+    (cond
+      (empty? args) (run! exercise! (keys recipes))
+      (and (= 1 (count args)) (contains? recipes (first args))) (exercise! (first args))
+      (and (= 4 (count args)) (= "--fixture-child" (first args))) (apply run-child! (rest args))
+      :else (throw (ex-info "Expected an example name or no arguments" {:examples (keys recipes)})))
     (finally (shutdown-agents))))

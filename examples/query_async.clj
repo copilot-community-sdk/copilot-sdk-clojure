@@ -1,46 +1,32 @@
 (ns query-async
-  "Consume streamed events and the final turn result on core.async channels."
+  "Read streamed events and the turn result from core.async channels. The
+  application thread waits with alts!!; no go block blocks."
   (:require [clojure.core.async :as a]
-            [clojure.string :as str]
             [copilot.sdk :as copilot]
             [copilot.sdk.helpers :as h]))
 
-(def default-prompt "Tell me a short joke.")
+(def client-options
+  {:mode :empty :base-directory "target/copilot-demo" :github {:use-logged-in-user? true}})
 
-(defn run
-  ([client-options session-options] (run client-options session-options default-prompt))
-  ([client-options session-options prompt]
-   (copilot/with-client [client client-options]
-     (copilot/with-session [session client (assoc-in session-options [:events :streaming?] true)]
-       (h/with-subscription [events session]
-         (println "You:" prompt)
-         (print "Live: ") (flush)
-         (let [reply (copilot/start-turn! session {:prompt prompt :timeout-ms 60000})]
-           (try
-             (loop [parts []]
-               (let [[value port] (a/alts!! [events reply] :priority true)]
-                 (when-let [error (:error value)] (throw error))
-                 (when-not value (throw (ex-info "Channel closed before the turn finished" {})))
-                 (if (= port reply)
-                   (let [answer (get-in value [:ok :data :content])]
-                     (when (str/blank? answer) (throw (ex-info "The model returned no final answer" {})))
-                     (println)
-                     (println "Final:" answer)
-                     {:streamed (apply str parts) :final answer})
-                   (let [delta (when (= (:type value) :copilot/assistant.message_delta)
-                                 (get-in value [:data :delta-content]))]
-                     (when delta (print delta) (flush))
-                     (recur (cond-> parts delta (conj delta)))))))
-             (finally (a/close! reply)))))))))
-
-(defn -main [state-dir & args]
-  (try
-    (let [state-dir (.getCanonicalPath (java.io.File. state-dir))
-          model (not-empty (System/getenv "COPILOT_DEMO_MODEL"))
-          options (cond-> {:working-directory state-dir :tools {:available-tools []}
-                           :enable-config-discovery? false :github {:telemetry-enabled? false}}
-                    model (assoc :model model))
-          client-options {:mode :empty :base-directory state-dir
-                          :github {:use-logged-in-user? true}}]
-      (apply run client-options options args))
-    (finally (shutdown-agents))))
+(defn -main []
+  (copilot/with-client [client client-options]
+    (copilot/with-session [session client {:tools {:available-tools []} :events {:streaming? true}}]
+      (h/with-subscription [events session]
+        (let [prompt "Tell me a short joke."
+              ;; start-turn! returns a channel for the final message without waiting.
+              reply (copilot/start-turn! session prompt)]
+          (println "You:" prompt)
+          (try
+            (loop []
+              (let [[value port] (a/alts!! [events reply] :priority true)]
+                (when-let [error (:error value)] (throw error))
+                (cond
+                  (= port reply) (do (println)
+                                     (println "Final:" (get-in value [:ok :data :content])))
+                  (nil? value) (throw (ex-info "The subscription closed before the turn finished" {}))
+                  :else (do (when (= :copilot/assistant.message_delta (:type value))
+                              (print (get-in value [:data :delta-content]))
+                              (flush))
+                            (recur)))))
+            ;; Closing the result channel abandons the wait if the loop fails.
+            (finally (a/close! reply))))))))
