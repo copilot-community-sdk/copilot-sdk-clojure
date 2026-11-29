@@ -27,11 +27,25 @@
                     "data: [DONE]\n\n")
                StandardCharsets/UTF_8)))
 
+(defn- merge-calls
+  "Join streamed tool-call fragments that share an :index into one call."
+  [deltas]
+  (->> (mapcat :tool_calls deltas)
+       (reduce (fn [calls {:keys [index function] :as call}]
+                 (if-let [previous (get calls index)]
+                   (assoc calls index (-> previous
+                                          (update-in [:function :name] str (:name function))
+                                          (update-in [:function :arguments] str (:arguments function))))
+                   (assoc calls index call)))
+               (sorted-map))
+       vals
+       vec))
+
 (defn- completion-body
   "The same reply as completion-stream, for a request without streaming."
   [deltas finish]
   (let [content (apply str (keep :content deltas))
-        calls (into [] (mapcat :tool_calls) deltas)]
+        calls (merge-calls deltas)]
     (.getBytes (json/write-str {:id "fixture-1" :object "chat.completion" :created 1 :model "probe-deployment"
                                 :choices [{:index 0 :finish_reason finish
                                            :message (cond-> {:role "assistant" :content (not-empty content)}

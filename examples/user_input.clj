@@ -7,8 +7,10 @@
 (def client-options
   {:mode :empty :base-directory "target/copilot-demo" :github {:use-logged-in-user? true}})
 
-(defn- choose-first [{:keys [question choices]} _]
-  (let [choice (or (first choices) "Blue")]
+(defn- choose-first [{:keys [question choices allow-freeform?]} _]
+  (let [choice (or (first choices) (when allow-freeform? "Blue"))]
+    ;; With no choices and no free-form input, no answer is permitted.
+    (when-not choice (throw (ex-info "No permitted answer" {})))
     (println "Question:" question "| answer:" choice)
     {:answer choice :was-freeform? (empty? choices)}))
 
