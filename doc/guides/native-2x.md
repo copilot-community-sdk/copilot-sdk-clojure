@@ -128,20 +128,20 @@ names such as `with-client-session`, `helpers/query`, `events`, and
 `send!` delivers its submission ID on a channel. See
 [Port a conversation](#port-a-conversation) before translating individual calls.
 
-On 2.x, `./run-all-examples.sh --live` runs the portable live demos; the bare
-command runs the offline smoke suite. Each named live demo has its own
-runnable file; use the names below to run just one.
+On 2.x, `./run-all-examples.sh --live` runs the portable examples; the bare
+command runs the offline smoke suite. Each example is a standalone file with a
+no-argument `-main`; use the names below to run just one.
 
 | 1.x examples | 2.x outcome |
 |---|---|
 | `basic_chat`, `helpers_query` | `basic-chat` borrows a session for `query!!`. `query` uses `query-once!!`; `query-multi` reuses a client across independent sessions. `query-streaming` and `query-async` show callback and channel observation. There is no hidden shared client or lazy event sequence. |
-| `session_events` | `session-events` subscribes before the turn, streams text, prints the request's final reply and counts key events such as `assistant.message_delta` and `session.idle` when observed. The application closes the subscription. |
-| `session_resume` | `session-resume` teaches a code word, detaches, resumes without transcript recovery and asks the model to recall the word on a second turn. |
-| `metadata_api` | `metadata-api` filters stored sessions by working directory. `model-switch` switches to a second advertised model between turns in the same conversation. The stable 2.x facade has no equivalent to `get-quota`, `list-tools` or `get-current-model`; the demo does not invent those values. |
-| `byok_provider`, `empty_mode` | Named-only `byok-provider` supports OpenAI, Azure OpenAI, Anthropic and a local OpenAI-compatible endpoint such as Ollama. `empty-mode` runs a provider turn with tenant-owned session storage in memory and an explicit tool policy. |
+| `session_events` | `session-events` subscribes before the turn, prints the conversation events, counts the text deltas and prints the request's final reply. The application closes the subscription. |
+| `session_resume` | `session-resume` teaches a code word, detaches, resumes and asks the model to recall the word on a second turn, then deletes the session. |
+| `metadata_api` | `metadata-api` reads the runtime status, lists stored sessions and reads one session's metadata. `model-switch` switches to a second advertised model between turns in the same conversation. The stable 2.x facade has no equivalent to `get-quota`, `list-tools` or `get-current-model`; the demo does not invent those values. |
+| `byok_provider`, `empty_mode` | Named-only `byok-provider` supports OpenAI, Azure OpenAI, Anthropic and a local OpenAI-compatible endpoint such as Ollama. For tenant-owned session storage with the `tool-set/isolated` tool policy, see `session-filesystem`; there is no separate `empty-mode` example. |
 | `tool_integration`, `permission_bash` | `tool-integration` returns success and failure from a custom language lookup. `permission-policy` denies a lookup before it runs. Named-only `permission-bash` approves one fixed command and denies another in a private directory; it does not accept shell text from the caller. |
-| `file_attachments`, `reasoning_effort`, `structured_output` | `file-attachments` passes a file path to a scoped tool; `file-selection` sends text inline. `reasoning-effort` requests an advertised level. Compare `structured-output` and `structured-output-primitive` for the same meeting-note schema and validation. `structured-answer` checks an answer and confidence. |
-| `config_skill_output`, `infinite_sessions` | `config-skill-output` loads a disabled skill and verifies the actual oversized tool output on disk. `infinite-sessions` keeps multiple prompts in the same session and inspects compaction events; it does not force compaction. |
+| `file_attachments`, `reasoning_effort`, `structured_output` | `file-attachments` passes a file path to a scoped tool; `file-selection` sends text inline. `reasoning-effort` requests an advertised level. Compare `structured-output` and `structured-output-primitive` for the same meeting-note schema. `structured-answer` checks an answer and confidence. |
+| `config_skill_output`, `infinite_sessions` | `config-skill-output` installs a disabled skill and prints the oversized tool output that the runtime saved to a file. `infinite-sessions` keeps multiple prompts in the same session and inspects compaction events; it does not force compaction. |
 | `multi_agent` | `multi-agent` starts three independent research turns before awaiting their answers, passes all findings to an analyst, and passes the analysis to a writer. |
 | `commands`, `user_input`, `ask_user_failure`, `elicitation_provider` | Use `commands` for host dispatch of `/guide` and `/status`. `user-input-stdin` handles literal choices, freeform input and EOF. `user-input-simple` uses a preset; `ask-user-failure` simulates a skipped question. `elicitation-provider` serves a form; `elicitation-url` declines external URL consent rather than opening a browser or approving on the user's behalf. |
 | `lifecycle_hooks` | `lifecycle-hooks` observes session start/end, prompt, tool pre/post, agent stop and subagent start/stop while delegating to a tool-free reader. It registers an error hook; a successful turn does not fire it. |
@@ -150,7 +150,7 @@ runnable file; use the names below to run just one.
 | `dynamic_workflows` | The parent-extension transport is not part of 2.x. Keep this experimental recipe on 1.x. |
 
 For application-owned session storage, run `./run-all-examples.sh session-filesystem`.
-It checks persistence across a fresh client and removes the example's store.
+A new client reads the timeline entry that the first client saved in the application's store.
 See the [provider function signatures](../reference/API.md#session-filesystem)
 before moving session state into your application's storage.
 

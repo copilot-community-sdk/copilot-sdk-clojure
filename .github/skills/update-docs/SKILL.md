@@ -55,12 +55,14 @@ Examples must be:
 
 - portable across supported environments;
 - bounded rather than dependent on indefinite waits;
-- fail-loud on invalid results;
+- free of test plumbing: no option parameters, prompt arguments or result
+  checks that only tests need;
 - explicit about client, session, subscription, process, and channel cleanup;
 - listed exactly once in the maintained example inventory.
 
 Run `./run-all-examples.sh` (or supply one name) on a supported classifier.
-The fixture supplies model traffic, a fresh home and an explicit tool policy.
+The offline runner supplies a local model and a fresh home, and checks each
+example's printed lines and model requests.
 Never use a real account to validate an offline example. Classify removed
 recipes in `doc/guides/native-2x.md` and link to immutable historical source.
 

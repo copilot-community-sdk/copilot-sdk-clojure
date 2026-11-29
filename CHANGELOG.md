@@ -24,16 +24,24 @@ All notable changes to this project will be documented in this file. This change
   [migration guide](doc/guides/native-2x.md).
 
 ### Changed (examples)
-- Each named live demo now has a standalone source file with its own prompts
-  and resource scopes. The existing launcher and offline fixtures run the same
-  demo code.
-- Direct runs accept relative state directories and reject extra arguments for
-  single-prompt demos. Direct metadata and form demos do not use GitHub sign-in.
-- The full native gate runs the bring-your-own-model and MCP example fixtures
-  against a loopback model without account credentials.
-- `./run-all-examples.sh --live` runs the portable native demos with their
-  default prompts. A name still selects one demo. Without `--live`, the
-  runner uses local fixtures and never uses a signed-in account.
+- Each runnable example is a short, standalone script: a no-argument `-main`
+  that uses only the public SDK namespaces and keeps its session state in the
+  git-ignored `target/copilot-demo`. Examples no longer take prompt arguments
+  or a state directory, and account examples no longer read
+  `COPILOT_DEMO_MODEL`; edit an example to try other input. Examples that make
+  no model request do not use GitHub sign-in.
+- The offline runner starts each unchanged `-main` in a separate JVM. It
+  replaces the account in the options that the example passes to
+  `open-client!!`, `open-session!!` and `resume-session!!` with a local model,
+  keeps the example's own choices, and checks the printed lines and the model
+  requests. The full native gate also runs the bring-your-own-model
+  and MCP examples against a loopback model without account credentials.
+- Removed the `empty-mode` example. `session-filesystem` shows
+  application-owned session storage with `tool-set/isolated`, and
+  `byok-provider` shows a provider catalog.
+- `./run-all-examples.sh --live` runs the portable examples in teaching order,
+  and `--live NAME` runs one. Without `--live`, the runner uses local fixtures
+  and never uses a signed-in account.
 - Restored runnable 2.x examples for attachments, model selection and reasoning
   effort, custom agents, skills, compaction, permission denial, host commands,
   user input, forms, session metadata, and manual tool responses across resume.

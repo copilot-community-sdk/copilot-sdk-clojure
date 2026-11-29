@@ -171,6 +171,13 @@ for a single live demo. Examples with extra prerequisites require a name. Exampl
 teach the public API and show the application's output; live model calls do
 not belong in CI or replace the protected release smoke.
 
+Each example is a standalone script: a no-argument `-main` that uses only the
+public namespaces. Add code to an example only to show an API or a correct
+pattern of use. Test plumbing belongs in `examples/offline_examples.clj`: its
+child JVM replaces the account in the options that examples pass to the open
+functions with a local model, then the runner checks the printed lines and the
+model requests.
+
 In addition, all snippets and API descriptions in documentation *.md files
 should be checked for validity.
 
@@ -340,9 +347,9 @@ Run `bb validate-docs` to check for broken links, unparseable code blocks, and s
 Invoke the repo-local `update-docs` skill
 (`.github/skills/update-docs/SKILL.md`) to regenerate docs after source changes.
 
-Examples are executable contract evidence. Keep them portable, bounded,
-fail-loud, and explicit about client, session, subscription, process, and
-channel cleanup. Generated API HTML is never an editing surface: fix canonical
+Examples are executable contract evidence. Keep them portable, bounded, and
+explicit about client, session, subscription, process, and channel cleanup.
+SDK failures propagate; the offline runner, not the example, checks results. Generated API HTML is never an editing surface: fix canonical
 source/docstrings or Markdown, then regenerate it.
 
 Keep historical ADRs and sealed 1.x evidence at their original revision.

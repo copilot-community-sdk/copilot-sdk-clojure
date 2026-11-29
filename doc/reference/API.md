@@ -933,11 +933,10 @@ Run the [session filesystem example](../../examples/session_filesystem.clj):
 # PASS: session-filesystem
 ```
 
-The example gives a named session its own in-memory store, writes a timeline
+The example gives a named session an in-memory store, writes a timeline
 entry, then closes the session and client. A fresh client reads that entry
-from history. After both clients close, the example removes its store. No
-model call is needed. Its text-only provider is an example, not a production
-filesystem.
+from history. No model call is needed. Its text-only provider is an example,
+not a production filesystem.
 
 On the client, `:session-fs` requires string `:initial-cwd`,
 `:session-state-path`, and `:conventions` (`"posix"` or `"windows"`).

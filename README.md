@@ -9,28 +9,29 @@ SDK, start a Copilot CLI, or connect to an existing runtime.
 From this **2.x checkout**, on macOS arm64 or glibc Linux x64:
 
 ```bash
-./run-all-examples.sh query     # One question, local model fixture, no account.
-./run-all-examples.sh --live basic-chat 'What makes a rainbow?' 'Explain the colors in one sentence.'
-# Run the full portable suite against your Copilot account:
-./run-all-examples.sh --live
+./run-all-examples.sh basic-chat          # Local model fixture, no account.
+./run-all-examples.sh --live basic-chat   # Your Copilot account and a real model.
+./run-all-examples.sh --live              # Every portable example, in teaching order.
 ```
 
 The two `basic-chat` questions share a session. `--live` uses a Copilot-enabled
 account (for example, through `gh auth login`) and can consume account usage.
-The portable suite starts with one question and ends with multi-client resume.
-Omit `--live` for the same native runtime with local fixtures. The commands
-need the Clojure CLI, a JDK and access to
-fetch dependencies on first use. See the [demo catalog](examples/README.md)
-for independently runnable example files and demos that require extra setup.
+Omit `--live` for the same native runtime with a local model fixture. The
+commands need the Clojure CLI, a JDK and access to fetch dependencies on first
+use. Each [example](examples/README.md) is a short, standalone file.
 
 The application code is short:
 
 ```clojure
 (require '[copilot.sdk.helpers :as h])
 
-(defn ask [client-options session-options prompt]
-  (h/query-once!! {:client client-options :session session-options}
-                  {:prompt prompt :timeout-ms 30000}))
+(def config
+  {:client {:mode :empty :base-directory "target/copilot-demo"
+            :github {:use-logged-in-user? true}}
+   :session {:tools {:available-tools []}}})
+
+(h/query-once!! config "What is the capital of Japan?")
+;; => "The capital of Japan is Tokyo."
 ```
 
 Choose the mode, storage, and credentials explicitly. `:empty` requires an
