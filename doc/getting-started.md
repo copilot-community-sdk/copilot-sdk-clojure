@@ -11,16 +11,17 @@ and musl classifiers. They are not covered by this repository's acceptance
 matrix. A published classifier is not a tested platform claim.
 
 ```bash
-./run-all-examples.sh --live basic-chat 'Name a garden herb.' 'Suggest a dish that uses it.'
+./run-all-examples.sh --live basic-chat
 ```
 
-The two questions share a session. The model's actual answers appear in the
-terminal. `--live` opts in to a Copilot-enabled account and may consume
-usage. Sign in with GitHub CLI (`gh auth login`) if the isolated runtime
-cannot find an account. It does not use the Copilot CLI's normal state
-directory or system keychain. Supply non-sensitive prompts. Use
-`./run-all-examples.sh --live` without a name to run the portable live suite
-with default prompts. See `examples/README.md` for the catalog.
+The two `basic-chat` questions share a session. The model's actual answers
+appear in the terminal. `--live` opts in
+to a Copilot-enabled account and may consume usage. Sign in with GitHub CLI
+(`gh auth login`) if the isolated runtime cannot find an account. It does not
+use the Copilot CLI's normal state directory or system keychain. Use
+`./run-all-examples.sh --live` without a name to run every portable example.
+Each example is a standalone file; edit it to try other prompts. See
+`examples/README.md` for direct commands.
 
 For a credential-free smoke test, omit `--live`: `./run-all-examples.sh basic-chat`.
 The fixture explains how a rainbow forms and answers the follow-up with

@@ -21,4 +21,6 @@ def completion(request):
 
 
 if __name__ == "__main__":
-    run("fixtures.permission-smoke", completion, 4)
+    run("fixtures.permission-smoke", completion, 4,
+        ["Permission: approved", "Assistant: Hello from Bash.", "Permission: rejected",
+         "Only the demo greeting is allowed."])

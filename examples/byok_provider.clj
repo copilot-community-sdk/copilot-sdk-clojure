@@ -1,10 +1,9 @@
 (ns byok-provider
-  "Use an explicit model catalog without signing in to GitHub Copilot."
-  (:require [basic-chat]
-            [clojure.string :as str]
-            [copilot.sdk :as copilot]))
-
-(def default-prompt "What is 2+2? Answer in one sentence.")
+  "Use your own model endpoint instead of a GitHub Copilot account. A named
+  provider and model catalog select the endpoint; the client does not sign in.
+  Set COPILOT_DEMO_BASE_URL, COPILOT_DEMO_MODEL and the provider's key variable."
+  (:require [clojure.string :as str]
+            [copilot.sdk.helpers :as h]))
 
 (defn- required [env k]
   (let [value (get env k)]
@@ -35,15 +34,13 @@
     {:model (str provider-name "/chat")
      :inference {:providers [(assoc provider :base-url url)]
                  :models [{:provider provider-name :id "chat" :model-id model :wire-model model}]}
-     :tools {:available-tools []} :events {:streaming? true}
-     :enable-config-discovery? false :github {:capi {:enabled? false}}}))
+     :tools {:available-tools []} :github {:capi {:enabled? false}}}))
 
-(defn run
-  "Ask the model at the explicitly selected endpoint; local Ollama needs no key."
-  ([state-dir prompt] (run state-dir prompt basic-chat/run))
-  ([state-dir prompt demo]
-   (let [options (assoc (session-options (System/getenv)) :working-directory state-dir)]
-     (println "Catalog model:" (:model options) "| deployment:" (get-in options [:inference :models 0 :wire-model]))
-     (copilot/with-client [client {:mode :empty :base-directory state-dir
-                                   :github {:use-logged-in-user? false}}]
-       (demo client options prompt)))))
+(defn -main []
+  (let [options (session-options (System/getenv))
+        prompt "What is 2+2? Answer in one sentence."]
+    (println "Model:" (:model options))
+    (println "You:" prompt)
+    (println "Assistant:" (h/query-once!! {:client {:mode :empty :base-directory "target/copilot-demo"}
+                                           :session options}
+                                          prompt))))

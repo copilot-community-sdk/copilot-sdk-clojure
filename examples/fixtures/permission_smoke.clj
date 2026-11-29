@@ -1,14 +1,11 @@
 (ns fixtures.permission-smoke
+  "Run permission-bash against the local model that permission_smoke.py serves."
   (:require [byok-provider]
-            [copilot.sdk :as copilot]
+            [fixtures.local-model :as local-model]
             [permission-bash]))
 
 (defn -main []
-  (try
-    (let [dir (System/getenv "HOME")
-          options (assoc (byok-provider/session-options (System/getenv)) :working-directory dir)]
-      (copilot/with-client [client {:mode :empty :base-directory dir :github {:use-logged-in-user? false}}]
-        (when-not (= (permission-bash/run client options) {:output "Hello from Bash." :second-command :denied})
-          (throw (ex-info "Unexpected shell permission result" {})))
-        (println "PASS: permission-bash")))
-    (finally (shutdown-agents))))
+  (let [provider (select-keys (byok-provider/session-options (System/getenv)) [:model :inference :github])]
+    (local-model/install! {:client #(assoc-in % [:github :use-logged-in-user?] false)
+                           :session #(merge % provider)}))
+  (permission-bash/-main))

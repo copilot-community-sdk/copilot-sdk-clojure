@@ -1,73 +1,71 @@
 (ns mcp-local-server
-  "List files in a demo-owned directory with a read-only stdio MCP server."
-  (:require [basic-chat]
-            [byok-provider]
-            [clojure.java.io :as io]
+  "List files with a local Model Context Protocol (MCP) server. The runtime
+  starts the server process and offers its list_files tool to the model.
+  Set COPILOT_DEMO_PYTHON to a trusted Python 3, and the model variables that
+  byok-provider describes."
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [copilot.sdk :as copilot])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [copilot.sdk.helpers :as h]))
 
-(def default-prompt "Call list_files and report the file names.")
-(def summary-prompt "Call list_files. Pass all returned names as the files array to summarize_files and report its summary.")
+(defn- required [env k]
+  (let [value (get env k)]
+    (when (str/blank? value) (throw (ex-info (str "Set " k " for this demo.") {})))
+    value))
 
-(def ^:private samples ["garden.md" "weather.csv"])
+(defn- session-options [env]
+  (let [model (required env "COPILOT_DEMO_MODEL")
+        url (required env "COPILOT_DEMO_BASE_URL")
+        provider (cond
+                   (= url "https://api.openai.com/v1")
+                   {:name "openai" :provider-type :openai :wire-api :completions
+                    :api-key (required env "COPILOT_DEMO_OPENAI_KEY")}
 
-(def ^:private summarize
-  {:name "summarize_files" :description "Summarize the names from list_files."
-   :parameters {:type "object" :properties {:files {:type "array" :items {:type "string"}}}
-                :required ["files"] :additionalProperties false}
-   :handler (fn [{:keys [files]} _]
-              (str (count files) " files: " (str/join ", " files) "."))})
+                   (= url "https://api.anthropic.com")
+                   {:name "anthropic" :provider-type :anthropic
+                    :api-key (required env "COPILOT_DEMO_ANTHROPIC_KEY")}
 
-(defn- interpreter []
-  (let [python (io/file (or (System/getenv "COPILOT_DEMO_PYTHON") ""))]
-    (when-not (and (.isAbsolute python) (.isFile python) (.canExecute python))
-      (throw (ex-info "Set COPILOT_DEMO_PYTHON to the absolute path of a trusted, installed Python 3." {})))
-    (.getPath python)))
+                   (re-matches #"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.openai\.azure\.com" url)
+                   {:name "azure" :provider-type :azure :azure {:api-version "2024-10-21"}
+                    :api-key (required env "COPILOT_DEMO_AZURE_KEY")}
 
-(defn- list-samples [client options prompt summary?]
-  (let [python (interpreter)
-        ;; The shell removes this tree after native workers and the MCP process exit.
-        directory (Files/createDirectory (.toPath (io/file (:working-directory options) "mcp-samples"))
-                                         (make-array FileAttribute 0))
-        script (io/file (io/resource "fixtures/directory_server.py"))
-        mcp-tool "samples-list_files"
-        approved (atom {})
-        authorize (fn [{:keys [kind server-name tool-name tool-call-id args]} _]
-                    (if (and (string? tool-call-id)
-                             (or (and (= kind "mcp") (= server-name "samples") (= tool-name mcp-tool) (= args {}))
-                                 (and summary? (= kind "custom-tool") (= tool-name (:name summarize))
-                                      (= (set (keys args)) #{:files}) (vector? (:files args))
-                                      (= (count samples) (count (:files args)))
-                                      (= (set samples) (set (:files args))))))
-                      (do (swap! approved assoc tool-call-id tool-name)
-                          {:kind :approve-once})
-                      {:kind :reject}))
-        tools (cond-> {:available-tools [(str "mcp:" mcp-tool)]}
-                summary? (assoc :definitions [summarize])
-                summary? (update :available-tools conj "custom:summarize_files"))]
-    (doseq [file samples]
-      (Files/createFile (.resolve directory file) (make-array FileAttribute 0)))
-    (copilot/with-session
-      [session client (assoc options :tools tools :permissions {:on-request authorize}
-                             :mcp {:servers {"samples" {:type :stdio :command python
-                                                        :args ["-I" "-S" (.getAbsolutePath script)]
-                                                        :working-directory (str directory)
-                                                        :tools ["list_files"] :defer-tools :never :timeout 5000}}})]
-      (let [answer (basic-chat/ask session prompt)
-            history (copilot/await!! (copilot/history session))
-            completed (into #{} (for [{:keys [type data]} history
-                                      :when (and (= type :copilot/tool.execution_complete) (:success data))]
-                                  (get @approved (:tool-call-id data))))
-            expected (cond-> #{mcp-tool} summary? (conj (:name summarize)))]
-        (when-not (= completed expected)
-          (throw (ex-info "The model did not complete the requested tools." {:expected expected :completed completed})))
-        (println "Completed tools:" (str/join ", " (sort completed)))
-        answer))))
+                   (re-matches #"http://127\.0\.0\.1:[0-9]{1,5}/v1" url)
+                   {:name "local" :provider-type :openai :wire-api :completions}
 
-(defn run [state-dir prompt]
-  (byok-provider/run state-dir prompt #(list-samples %1 %2 %3 false)))
+                   :else (throw (ex-info "Unsupported COPILOT_DEMO_BASE_URL. Use the exact OpenAI or Anthropic API URL, an HTTPS Azure OpenAI resource host, or http://127.0.0.1:PORT/v1." {})))
+        provider-name (:name provider)]
+    {:model (str provider-name "/chat")
+     :inference {:providers [(assoc provider :base-url url)]
+                 :models [{:provider provider-name :id "chat" :model-id model :wire-model model}]}
+     :tools {:available-tools []} :github {:capi {:enabled? false}}}))
 
-(defn run-with-custom-tools [state-dir prompt]
-  (byok-provider/run state-dir prompt #(list-samples %1 %2 %3 true)))
+(defn- approve-list-files [{:keys [kind server-name tool-name]} _]
+  (if (and (= kind "mcp") (= server-name "samples") (= tool-name "samples-list_files"))
+    {:kind :approve-once}
+    {:kind :reject}))
+
+(defn- python
+  "The runtime starts this command, so require an absolute path to a program."
+  [env]
+  (let [file (io/file (required env "COPILOT_DEMO_PYTHON"))]
+    (when-not (and (.isAbsolute file) (.isFile file) (.canExecute file))
+      (throw (ex-info "Set COPILOT_DEMO_PYTHON to the absolute path of a trusted Python 3." {})))
+    (.getPath file)))
+
+(defn -main []
+  (let [env (System/getenv)
+        dir (io/file "target/copilot-demo/mcp-samples")
+        server {:type :stdio :command (python env)
+                :args ["-I" "-S" (.getAbsolutePath (io/file (io/resource "fixtures/directory_server.py")))]
+                :working-directory (.getAbsolutePath dir)
+                :tools ["list_files"] :defer-tools :never :timeout 5000}
+        options (assoc (session-options env)
+                       :tools {:available-tools ["mcp:samples-list_files"]}
+                       :mcp {:servers {"samples" server}}
+                       :permissions {:on-request approve-list-files})
+        prompt "Call list_files and report the file names."]
+    (doseq [file ["garden.md" "weather.csv"]]
+      (spit (doto (io/file dir file) io/make-parents) ""))
+    (println "You:" prompt)
+    (println "Assistant:" (h/query-once!! {:client {:mode :empty :base-directory "target/copilot-demo"}
+                                           :session options}
+                                          prompt))))

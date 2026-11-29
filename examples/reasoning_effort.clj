@@ -1,24 +1,22 @@
 (ns reasoning-effort
-  "Select an advertised reasoning effort for a model that supports it."
-  (:require [basic-chat]
-            [copilot.sdk :as copilot]))
+  "Select a reasoning effort that a model advertises. list-models reports the
+  supported levels for each model."
+  (:require [copilot.sdk :as copilot]
+            [copilot.sdk.helpers :as h]))
 
-(defn- supported? [model id effort]
-  (let [levels (:supported-reasoning-efforts model)]
-    (and (or (nil? id) (= id (:id model)))
-         (if effort (some #{effort} levels) (seq levels)))))
+(def client-options
+  {:mode :empty :base-directory "target/copilot-demo" :github {:use-logged-in-user? true}})
 
-(defn run [client options prompt]
-  (let [requested (:model options)
-        requested-effort (not-empty (System/getenv "COPILOT_DEMO_REASONING_EFFORT"))
-        models (copilot/await!! (copilot/list-models client))
-        model (first (filter #(supported? % requested requested-effort) models))
-        levels (:supported-reasoning-efforts model)
-        effort (or requested-effort (some #{"low"} levels) (first levels))]
-    (when-not model
-      (throw (ex-info "No matching model advertises the requested reasoning effort"
-                      {:requested-model requested :requested-effort requested-effort})))
-    (copilot/with-session [session client options]
-      (println "Model:" (:id model) "| supported efforts:" levels "| selected:" effort)
-      (copilot/await!! (copilot/set-model! session (:id model) {:reasoning-effort effort}))
-      (basic-chat/ask session prompt))))
+(defn -main []
+  (copilot/with-client [client client-options]
+    (let [model (some #(when (seq (:supported-reasoning-efforts %)) %)
+                      (copilot/await!! (copilot/list-models client)))
+          effort (first (:supported-reasoning-efforts model))]
+      (when-not model
+        (throw (ex-info "No available model reports a reasoning effort" {})))
+      (println "Model:" (:id model) "| reasoning effort:" effort)
+      (copilot/with-session [session client {:tools {:available-tools []} :model (:id model)
+                                             :inference {:reasoning-effort effort}}]
+        (let [prompt "What number comes next in 2, 6, 12, 20? Explain the pattern briefly."]
+          (println "You:" prompt)
+          (println "Assistant:" (h/query!! session prompt)))))))

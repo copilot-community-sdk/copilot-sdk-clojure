@@ -1,67 +1,103 @@
-# Copilot SDK demos
+# Copilot SDK examples
 
-Run a small Clojure application, ask a real model a question, and watch the SDK calls and results in your terminal. Start from this checkout on macOS arm64 or glibc Linux x64 with the Clojure CLI and a JDK.
+Each `.clj` file here is a short, standalone program that shows one part of
+the SDK. Read the file, run it, and compare its output with the code.
 
 ```bash
-./run-all-examples.sh query
-# Try a conversation with your own prompts and a real model:
-./run-all-examples.sh --live basic-chat \
-  'Pick one common garden herb. Reply with its name only.' \
-  'Suggest a dish using the herb you just named.'
+./run-all-examples.sh query          # Local model fixture; no account needed.
+./run-all-examples.sh --live query   # Your Copilot account and a real model.
 ```
 
-The first asks for Japan's capital and prints `Assistant: Tokyo.` using a local fixture. In the second, both questions use the **same session** and the model supplies the answers. Next, try `session-resume` to see the code word survive detach, and `structured-output` for a meeting note with two action items.
+Both commands print the question and the answer, for example
+`Assistant: Tokyo.` Start from this checkout on macOS arm64 or glibc Linux x64
+with the Clojure CLI and a JDK. The first run downloads dependencies.
 
-`./run-all-examples.sh --live` runs the entire portable suite with default inputs, in teaching order. It stops on the first error and does not enable a shell, read stdin, or start an external tool server. To retry one demo after a failure, pass its name rather than rerunning the whole suite.
+## How an example is set up
 
-## Choose a demo
+Every example uses only the public SDK namespaces, and every runnable
+example has a `-main` without arguments. Most begin with the same options:
 
-For the portable `--live` suite, use an account with GitHub Copilot access that the native runtime can discover in `:empty` mode. A supported sign-in path is GitHub CLI (`gh auth login`). Signing in **only** to the Copilot CLI is not sufficient when its credentials are stored in the system keychain or its usual state directory: the demo disables that keychain and starts with a fresh directory. Do not copy tokens or point the demo at your normal Copilot state.
+```clojure
+(def config
+  {:client {:mode :empty :base-directory "target/copilot-demo"
+            :github {:use-logged-in-user? true}}
+   :session {:tools {:available-tools []}}})
+```
 
-`--live NAME` selects one demo. `basic-chat` and `infinite-sessions` accept multiple prompts in one conversation; `query-multi` treats them as independent questions. `multi-agent` takes research topics and `tool-integration` takes language names. To select a model explicitly, set `COPILOT_DEMO_MODEL` to an ID available to your account. The script selects the platform; it does not require a running Copilot CLI or a token on the command line.
+- `:empty` mode turns off repository hooks, skills and memory by default, and
+  the session must list the tools that the model can use.
+- `:base-directory` keeps session state in the git-ignored
+  `target/copilot-demo`, not in your normal Copilot state.
+- `:use-logged-in-user?` uses the account that you signed in with through the
+  GitHub CLI (`gh auth login`). Examples that make no model request omit it.
+- An empty tool list means that the model can only reply with text. Examples
+  that give the model tools list exactly those tools.
 
-| Demo | What to watch |
+To try other prompts or options, edit the example and run it again.
+
+## Run one example directly
+
+The script selects the platform for you. You can also run an example with
+the Clojure CLI. On macOS arm64:
+
+```bash
+clojure -J--enable-native-access=ALL-UNNAMED -M:examples:native-darwin-arm64 -m session-resume
+```
+
+Use `native-linux-x64` instead on glibc Linux x64.
+
+## Choose an example
+
+`./run-all-examples.sh --live` runs these examples in this order against your
+account. Live runs send prompts to the model, print its replies, and can
+consume account usage.
+
+| Example | What it shows |
 |---|---|
-| [ask-user-failure](user_input.clj) | Simulate a skipped `ask_user` question. The callback fails; the model receives an unavailable answer and can finish the turn. |
-| [basic-chat](basic_chat.clj) | `with-session` keeps context across questions. `h/query!!` borrows that session and returns each turn's text. |
-| [config-skill-output](config_skill_output.clj) | Load one deliberately disabled skill. A scoped tool returns 110,000 bytes; the runtime stores the full result in the configured directory. The demo checks the file contents. |
-| [elicitation-provider](elicitation_provider.clj) | Submit a form with `elicit!`. An application callback accepts this specific form and returns the selected color. No model turn or stdin. |
-| [file-attachments](file_attachments.clj) | Send a `:file` reference to a sample dependency manifest. The model calls a tool that can read **only that file**. A path alone does not guarantee its contents reach the model. |
-| [file-selection](file_attachments.clj) | Send one selected line from a sample garden note. The model receives that text directly; no filesystem tool is enabled. |
-| [infinite-sessions](infinite_sessions.clj) | Set automatic context-compaction thresholds, ask three questions in one session, then inspect its history. A short conversation need not trigger compaction. |
-| [lifecycle-hooks](lifecycle_hooks.clj) | Add audience guidance on the prompt, delegate to a tool-free reader, and observe the session, tool and agent hooks through detach. The error hook only runs on a runtime error. |
-| [manual-tool-resume](manual_tool_resume.clj) | Client 1 saves a pending permission ID and closes. Client 2 resumes, approves it and saves the resulting tool request ID. Client 3 resumes and provides the tool result. Only the private store and the IDs persist. |
-| [metadata-api](metadata_api.clj) | Read the runtime version, filter stored sessions by working directory, and inspect and delete only the example's session. No model turn. |
-| [model-switch](metadata_api.clj) | Send a turn, switch to a different model with `set-model!`, and ask it to recall the first turn. Requires two available models. |
-| [multi-agent](multi_agent.clj) | Use `start-turn!` to start three research turns in separate sessions before waiting for their answers. The analyst receives all three findings; the writer receives the analysis. |
-| [permission-policy](tool_integration.clj) | Reject the private catalog lookup *before* the tool executes. The model receives the refusal; this is distinct from a lookup that runs but finds no entry. |
-| [query](basic_chat.clj) / [query-multi](basic_chat.clj) | `h/query-once!!` owns the one-shot client and session. `query-multi` reuses a client, not conversation history. |
-| [query-streaming](session_events.clj) / [query-async](session_events.clj) | Compare a callback with a channel consumer. In `query-async`, `alts!!` waits for session events or the turn result on the application thread, not inside `go`. Both show live text separately from the request's final answer. |
-| [reasoning-effort](reasoning_effort.clj) | Select a model and a reasoning level it advertises. Set `COPILOT_DEMO_REASONING_EFFORT` to request a particular level. |
-| [session-events](session_events.clj) | Inspect the events behind the live text. The channel reader also prints counts for the user message, assistant turn boundaries, text deltas, final message and idle, when observed. The final reply comes from this turn's result, not the event feed. |
-| [session-resume](session_resume.clj) | Teach a session the word `PINEAPPLE`, detach, and ask a **new turn** after resume to recall it without repeating the word. Check clean resume, then delete the demo session. |
-| [structured-answer](structured_output.clj) | Request a number and check `[0,1]` in Clojure. Some providers reject numeric `minimum` and `maximum` in the output schema. Confidence is the model's estimate, not a measured probability. |
-| [structured-output](structured_output.clj) | `h/query-json!!` asks for a meeting-note summary and actions. Select `structured-output-primitive` by name to send the same schema, read the final event and decode its text yourself. Both use the same application validation and one send. |
-| [tool-integration](tool_integration.clj) | Look up Clojure, Python, Rust and an unlisted name. The same custom tool returns `:success` or `:failure`. Pass other language names to choose the queries. |
-| [user-input](user_input.clj) / [user-input-simple](user_input.clj) | The first runs both an answered and a skipped question; the simple variant chooses a preset and greets the user in that style. Neither waits for stdin. |
+| [query](query.clj) | `h/query-once!!` opens a client and a session, waits for the reply text, then closes both. |
+| [basic-chat](basic_chat.clj) | `h/with-conversation` keeps one session, so a follow-up question can refer to the first answer. |
+| [query-multi](query_multi.clj) | One client, a new session for each question: no answer sees another's history. |
+| [session-resume](session_resume.clj) | Close a session, resume it by ID, continue the conversation, then delete it. |
+| [structured-answer](structured_answer.clj) | `h/query-json!!` with a schema; the application still checks the values. |
+| [structured-output](structured_output.clj) | Extract a summary and action items from a meeting note as JSON. |
+| [query-streaming](query_streaming.clj) | Print text deltas from an `:on-event` callback; `send-and-wait!!` returns the final message. |
+| [query-async](query_async.clj) | Read events and the turn result from channels with `alts!!` on the application thread. |
+| [session-events](session_events.clj) | Select the conversation events from a subscription, which also receives runtime telemetry. |
+| [file-selection](file_selection.clj) | Attach selected text from a file; the model receives only that text. |
+| [file-attachments](file_attachments.clj) | Attach a file path and give the model a tool that reads the file. |
+| [tool-integration](tool_integration.clj) | A custom tool returns `:success` or `:failure` with text for the model. |
+| [permission-policy](permission_policy.clj) | A permission handler rejects a tool call before it runs; the model receives the refusal. |
+| [user-input-simple](user_input_simple.clj) | Answer the model's `ask_user` question in application code. |
+| [user-input](user_input.clj) | Answer the question in one session and skip it in another. |
+| [ask-user-failure](ask_user_failure.clj) | Skip the question by throwing from the callback; the turn still finishes. |
+| [elicitation-provider](elicitation_provider.clj) | Fill only the application's own form; decline other forms and URL requests. No account needed. |
+| [metadata-api](metadata_api.clj) | Read the runtime status and session metadata, then delete a session. No account needed. |
+| [model-switch](model_switch.clj) | `set-model!` changes the model during a conversation; the history stays. |
+| [reasoning-effort](reasoning_effort.clj) | Select a reasoning effort that `list-models` reports for a model. |
+| [infinite-sessions](infinite_sessions.clj) | Configure automatic context compaction. A short conversation does not trigger it. |
+| [config-skill-output](config_skill_output.clj) | Install a disabled skill, and save a large tool result to a file. |
+| [lifecycle-hooks](lifecycle_hooks.clj) | Hooks add context to the prompt and a subagent, and report tool, agent and session events. |
+| [multi-agent](multi_agent.clj) | Start three research turns before waiting for any, then pass the findings to an analyst and a writer. |
+| [manual-tool-resume](manual_tool_resume.clj) | Finish one tool call across three clients by saving and answering the pending request IDs. |
 
-```bash
-./run-all-examples.sh --live structured-output 'The beta opens Friday. Kim will send invitations.'
-./run-all-examples.sh --live lifecycle-hooks 'Why do bridges have expansion joints?'
-./run-all-examples.sh --live tool-integration
-```
+These examples run by name only:
 
-The [live launcher](live_examples.clj) supplies a private state directory and an explicit tool policy. Most demos share a client, not a session. The pending-tool demo opens fresh clients to demonstrate persistence. The script removes its private state after the JVM exits. It does not resume or delete your existing Copilot sessions.
+| Example | What it shows |
+|---|---|
+| [session-filesystem](session_filesystem.clj) | Keep session state in a filesystem that the application provides. No account needed. |
+| [structured-output-primitive](structured_output_primitive.clj) | The same extraction as `structured-output` with `send-and-wait!!` and `h/decode-json`. |
+| [user-input-stdin](user_input_stdin.clj) | Answer the model's question with a line typed in the terminal, read before the turn starts. |
+| [permission-bash](permission_bash.clj) | **Runs a real process.** A hook allows only two demo commands in the demo directory; the permission handler approves one and rejects the other. |
+| [commands](commands.clj) | Define slash commands. Only a UI host dispatches them, so this file has no `-main`; the offline runner acts as the host. |
 
-**Live runs send prompts to the selected model and can consume account usage.** Use non-sensitive input: prompts, model output and the demo's tool results are printed to your terminal. Do not put credentials in prompts. If the runtime cannot use a signed-in account, the demo fails rather than substituting a canned answer. For an application that supplies its own model endpoint or credentials, see [Getting started](../doc/getting-started.md#connect-your-own-model).
+## Use your own model endpoint
 
-## Demos with extra prerequisites
-
-For actual terminal input, run `./run-all-examples.sh --live user-input-stdin`. Enter the literal text you want to send, or EOF to skip. The example reads one line before starting the timed turn and matches a choice by text, not its position. No model turn waits for the terminal.
-
-`./run-all-examples.sh --live permission-bash` is a separate opt-in to **real process execution**. In a fresh directory it permits one exact `/usr/bin/printf` greeting and denies a different command. It accepts no user-supplied command. On a supported machine with Bash and `/usr/bin/printf`, `python3 -B examples/fixtures/permission_smoke.py` runs it with a loopback model and no account.
-
-The following four demos use your chosen endpoint, not your Copilot account. Set `COPILOT_DEMO_MODEL` to a model or deployment served there. The launcher does not start a model server.
+[byok-provider](byok_provider.clj) uses a named provider catalog instead of a
+Copilot account. [mcp-local-server](mcp_local_server.clj) lists files through a
+local Model Context Protocol (MCP) server, and
+[mcp-local-server-with-custom-tools](mcp_local_server_with_custom_tools.clj)
+passes the names to a Clojure tool. Set `COPILOT_DEMO_MODEL` to a model or
+deployment that your endpoint serves, and select the endpoint:
 
 | `COPILOT_DEMO_BASE_URL` | Provider | Credential variable |
 |---|---|---|
@@ -72,31 +108,39 @@ The following four demos use your chosen endpoint, not your Copilot account. Set
 
 ```bash
 ./run-all-examples.sh --live byok-provider
-./run-all-examples.sh --live empty-mode
 COPILOT_DEMO_PYTHON="$(command -v python3)" ./run-all-examples.sh --live mcp-local-server
-COPILOT_DEMO_PYTHON="$(command -v python3)" ./run-all-examples.sh --live mcp-local-server-with-custom-tools
 ```
 
-[byok-provider](byok_provider.clj) registers a named provider and model. [empty-mode](empty_mode.clj) also gives one tenant an application-owned in-memory filesystem and an explicit session-bounded tool list. It checks that the session journal was written to that store.
+The MCP examples start the [bundled server](fixtures/directory_server.py) with
+the trusted Python 3 that `COPILOT_DEMO_PYTHON` names. See
+[Getting started](../doc/getting-started.md#connect-your-own-model) for an
+application that supplies its own endpoint.
 
-[mcp-local-server](mcp_local_server.clj) uses a tool-capable model and a trusted Python 3 interpreter to list files in a demo-owned directory through the [bundled Model Context Protocol server](fixtures/directory_server.py). The `with-custom-tools` variant then passes those names to a Clojure summary tool. Neither server accepts a path from the model. With cached dependencies, `python3 examples/fixtures/optional_smoke.py` exercises all four workflows against a loopback model; it does not contact a cloud provider.
-
-## Run an offline smoke test
+## Run the offline smoke tests
 
 ```bash
-./run-all-examples.sh                    # Run the offline suite without using an account.
-./run-all-examples.sh structured-output   # Or check one.
+./run-all-examples.sh                     # Every example, with a local model.
+./run-all-examples.sh structured-output   # One example.
 ```
 
-The [offline runner](offline_examples.clj) invokes the portable live demos with their default inputs, a disposable home, and a local model fixture. It loads the real native runtime. You see the app's output followed by `PASS: <name>` after the runner checks the result and model request count. For example, it checks which model answered after a switch, what history survived a resume, and what the model received after permission was denied. The first dependency download needs network access; inference does not.
+The [offline runner](offline_examples.clj) starts each example's unchanged
+`-main` in a separate JVM with an empty home directory. In that JVM only, it
+replaces the account in the options that the example passes to
+`open-client!!`, `open-session!!` and `resume-session!!` with a local model.
+The example's own choices, such as streaming and the selected model, stay
+unchanged. The SDK, the native runtime and its protocol stay real. The runner then checks the lines that the
+example printed and the requests that the model received, and prints
+`PASS: <name>`. This command never uses a signed-in account.
 
-The offline suite also exercises cases that do not run unattended against an account:
+The runner also covers cases that cannot run unattended against an account:
+it dispatches `/guide` and `/status` to the [commands](commands.clj), sends the
+form provider a URL request (`elicitation-url`), and gives `user-input-stdin`
+a listed choice, a freeform answer and end of input. With Python 3 and cached dependencies,
+`python3 -B examples/fixtures/optional_smoke.py` runs the bring-your-own-model
+and MCP examples against a loopback model, and
+`python3 -B examples/fixtures/permission_smoke.py` runs `permission-bash`.
 
-| Command | Why it runs separately |
-|---|---|
-| `./run-all-examples.sh session-filesystem` | The [filesystem demo](session_filesystem.clj) writes a journal to an in-memory provider, reads it from a fresh native client, and removes the store. No model is needed. |
-| `./run-all-examples.sh commands` | A [local framed host](../test/github/copilot_sdk/command_example_fixture.clj) dispatches the registered `/guide` and `/status` [commands](commands.clj) and checks their completion. Slash text in a model prompt does not dispatch a host command. |
-| `./run-all-examples.sh elicitation-url` | The host sends a URL-based consent request. The [provider](elicitation_provider.clj) declines it without opening a browser. |
-| `./run-all-examples.sh user-input-stdin` | Exercise a choice matched by text, a freeform answer and EOF without reading CI's terminal. |
-
-The no-argument command never switches to live inference, even when you're signed in. Offline runs belong in CI; opt-in live runs demonstrate the API and smoke-test the account and model you actually use. Neither replaces the protected release check. To run the unmodified 1.x demos with their original SDK, or find the native equivalent of a particular workflow, see [Example migration](../doc/guides/native-2x.md#example-migration).
+Offline runs belong in CI. Live runs show the API with the account and model
+that you use. Neither replaces the protected release check. To run the 1.x
+examples or find the 2.x equivalent of one, see
+[Example migration](../doc/guides/native-2x.md#example-migration).

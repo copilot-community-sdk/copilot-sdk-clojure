@@ -1,7 +1,6 @@
 (ns github.copilot-sdk.command-example-fixture
   "A framed host for slash commands and incoming URL requests. No UI or model."
   (:require [clojure.core.async :as a]
-            [clojure.string :as str]
             [commands]
             [elicitation-provider]
             [copilot.sdk :as copilot]
@@ -44,11 +43,18 @@
 (defn run []
   (with-host
     (fn [client emit!!]
-      (commands/run client {}
-                    (fn [session command]
-                      (let [[name args] (str/split (subs command 1) #" " 2)]
-                        (emit!! session "command.execute" {:command-name name :command command :args (or args "")}
-                                "session.commands.handlePendingCommand" {})))))))
+      (let [dispatched (atom [])
+            ;; Record each dispatch, then run the example's own handler.
+            commands (mapv (fn [command]
+                             (update command :handler
+                                     (fn [handle] (fn [request] (swap! dispatched conj (:command-name request)) (handle request)))))
+                           commands/commands)]
+        (copilot/with-session [session client {:tools {:available-tools []} :interaction {:commands commands}}]
+          (doseq [name ["guide" "status"]]
+            (emit!! session "command.execute" {:command-name name :command (str "/" name) :args ""}
+                    "session.commands.handlePendingCommand" {})))
+        (when-not (= @dispatched ["guide" "status"])
+          (throw (ex-info "The host did not dispatch both commands" {:dispatched @dispatched})))))))
 
 (defn run-url []
   (with-host

@@ -1,7 +1,6 @@
 (ns github.copilot-sdk.interaction-example-fixture
   "Local model conversations for the interaction and pending-tool examples."
-  (:require [clojure.data.json :as json]
-            [user-input]))
+  (:require [clojure.data.json :as json]))
 
 (defn- call [name arguments]
   [[{:role "assistant"
@@ -30,9 +29,6 @@
 (def ^:private style [{:question "Concise or verbose?" :choices ["concise" "verbose"]}
                       "User selected: concise" "Hello!"])
 
-(defn run-stdin [client options prompt]
-  (mapv (fn [line] (user-input/run-stdin client options prompt (constantly line))) ["Green" "Coral" nil]))
-
 (defn- parcel-model [requests]
   (let [{:keys [tools messages]} (peek requests)]
     (when-not (= (mapv #(get-in % [:function :name]) tools) ["parcel_status"])
@@ -41,14 +37,28 @@
       1 (call "parcel_status" {:parcel "NW-17"})
       2 (answer messages "in transit" "Parcel NW-17 is in transit."))))
 
+(defn- no-model [_] (throw (ex-info "The application form needs no model" {})))
+
 (def recipes
-  {"user-input" [(partial input-model [blue skipped]) 4 {:answered (last blue) :skipped (last skipped)}]
-   "user-input-simple" [(partial input-model [style]) 2 (last style)]
-   "ask-user-failure" [(partial input-model [skipped]) 2 (last skipped)]
-   "user-input-stdin" [(partial input-model [[color "User selected: Green" "Green."]
-                                             [color "User responded: Coral" "Coral."]
-                                             skipped])
-                       6 ["Green." "Coral." (last skipped)]]
-   "elicitation-provider" [(fn [_] (throw (ex-info "The application form needs no model" {})))
-                           0 {:action :accept :content {"color" "Blue"}}]
-   "manual-tool-resume" [parcel-model 2 "Parcel NW-17 is in transit."]})
+  {"user-input" {:model (partial input-model [blue skipped]) :requests 4
+                 :output ["Question: Which color? | answer: Blue" "Assistant: The chosen color is Blue."
+                          "Question: Which color? | skipped" "Assistant: No answer was available."]}
+   "user-input-simple" {:model (partial input-model [style]) :requests 2
+                        :output ["Question: Concise or verbose? | answer: concise" "Assistant: Hello!"]}
+   "ask-user-failure" {:model (partial input-model [skipped]) :requests 2
+                       :output ["Question: Which color? | skipped" "Assistant: No answer was available."]}
+   "user-input-stdin" {:stdin "Green\n" :requests 2
+                       :model (partial input-model [[color "User selected: Green" "Green."]])
+                       :output ["Question: Which color?" "Assistant: Green."]}
+   "user-input-stdin-freeform" {:example "user-input-stdin" :stdin "Coral\n" :requests 2
+                                :model (partial input-model [[color "User responded: Coral" "Coral."]])
+                                :output ["Assistant: Coral."]}
+   "user-input-stdin-eof" {:example "user-input-stdin" :stdin "" :requests 2
+                           :model (partial input-model [skipped])
+                           :output [(str "Assistant: " (last skipped))]}
+   "elicitation-provider" {:model no-model :requests 0 :output ["Form: accept | color: Blue"]}
+   "manual-tool-resume" {:model parcel-model :requests 2
+                         :output ["Client 1: closing with the permission request pending."
+                                  "Client 2: approved; closing with the tool call pending."
+                                  "Client 3: answered the tool call."
+                                  "Assistant: Parcel NW-17 is in transit."]}})
