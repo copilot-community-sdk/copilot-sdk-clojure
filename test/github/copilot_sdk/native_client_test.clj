@@ -523,6 +523,24 @@
       (fn [method _] (when (= method "status.get") (a/go {:result result})))
       (fn [c _] (is (= (sdk/await!! (sdk/status c)) result))))))
 
+(deftest github-oauth-identity-is-only-sent-on-connect
+  (doseq [[github expected] [[{} {}]
+                             [{:client-id "app"} {:github-client-id "app"}]
+                             [{:client-id " app " :client-secret "\u00a0fixture-secret\ufeff"}
+                              {:github-client-id " app " :github-client-secret "\u00a0fixture-secret\ufeff"}]]]
+    (let [connect (promise)]
+      (with-runtime {:github github :client-info {:application-name "editor"}}
+        (fn [m p] (when (= m "connect") (deliver connect p)) nil)
+        (fn [_ _] (is (= (bounded connect) (assoc expected :client-info {:editor-name "editor"})))))))
+  (with-redefs [host/open! (fn [_] (throw (AssertionError. "Validation must precede host startup")))]
+    (doseq [github [{:client-secret "fixture-secret"} {:client-id nil} {:client-id " "} {:client-id "\u00a0"}
+                    {:client-id "app" :client-secret nil} {:client-id "app" :client-secret false}
+                    {:client-id "app" :client-secret "\ufeff"}]]
+      (let [e (try (sdk/open-client!! {:mode :coding-agent :github github}) nil
+                   (catch clojure.lang.ExceptionInfo e e))]
+        (is (= (first (:path (ex-data e))) :github))
+        (is (not (str/includes? (pr-str [(ex-message e) (ex-data e)]) "fixture-secret")))))))
+
 (deftest blocked-session-transitions-leave-unrelated-sessions-usable
   (let [wire (a/chan 8)]
     (with-runtime {}

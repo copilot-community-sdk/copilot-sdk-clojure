@@ -3,6 +3,23 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+### Changed (v2.0.4 sync)
+- Use the [Microsoft Copilot SDK 2.0.4 runtime classifier](https://repo.maven.apache.org/maven2/com/microsoft/copilot-sdk-runtime/2.0.4/)
+  with this checkout. The [released SDK](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.4)
+  uses engine `1.0.117` and protocol `4`. The README now links to the dependency
+  pin instead of repeating it; Getting started retains a copyable install example.
+- Limit logical model turns per request with `:max-tool-turns` on a message,
+  in the session's `:execution` options, or on a custom agent. A zero limit
+  prevents the first primary model call.
+- Tool definitions accept `:only-overrides-built-in-tool?` to replace an
+  available built-in without adding a tool when no built-in matches.
+- Configure runtime-managed GitHub.com sign-in on the client with
+  `[:github :client-id]` and, for browser sign-in, `[:github :client-secret]`.
+- **BREAKING**: Extension launch requests and approval scopes use
+  `extension-launch`, not `extension-permission-access`. New launch requests
+  can omit `capabilities`. This does not change stored history or grant access
+  to sensitive environment variables.
+
 ### Fixed (examples)
 - The `structured-answer` demo no longer sends `minimum` and `maximum` in its
   response schema. Providers that reject those keywords can still return a

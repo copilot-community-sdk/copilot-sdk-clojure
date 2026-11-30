@@ -18,6 +18,7 @@
 (s/def ::structured-message
   (s/and keyword-option-map? #(string? (:prompt %)) #(map? (:response-schema %))))
 (s/def ::turn-timeout-ms #(and (pos-int? %) (<= % Integer/MAX_VALUE)))
+(s/def ::max-tool-turns #(and (integer? %) (<= 0 % 0xffffffff)))
 (s/def ::turn-reply
   (s/nilable (s/and map? #(= :copilot/assistant.message (:type %))
                     #(contains? #{nil ""} (:agent-id %)))))

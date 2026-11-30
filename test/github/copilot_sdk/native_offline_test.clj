@@ -23,6 +23,29 @@
         (throw (ex-info "Expected a Clojure event map" {:class (type event)})))
       {:type (:type event) :content (get-in event [:data :content])})))
 
+(defn- budgeted-turns! [base-url prompt]
+  (let [errors (a/chan 2)
+        calls (atom [])
+        tool {:description "Return a fixture value." :parameters {:type "object" :properties {}}
+              :skip-permission? true :handler (fn [_ ctx] (swap! calls conj (:tool-name ctx)) "done")}
+        definitions [(assoc tool :name "fixture_ordinary" :overrides-built-in-tool? true)
+                     (assoc tool :name "fixture_conditional" :only-overrides-built-in-tool? true)
+                     (assoc tool :name "fixture_both" :overrides-built-in-tool? true :only-overrides-built-in-tool? true)]
+        opts (-> (session-options base-url)
+                 (assoc :execution {:max-tool-turns 0}
+                        :tools {:available-tools (mapv #(str "custom:" (:name %)) definitions)
+                                :definitions definitions})
+                 (assoc-in [:events :on-event] (fn [{:keys [type data]}]
+                                                 (when (= type :copilot/session.error)
+                                                   (a/put! errors (:error-type data))))))]
+    (h/with-conversation [s {:client (client-options) :session opts}]
+      (let [send-until-error (fn [m]
+                               (sdk/await!! (sdk/send! s m))
+                               (first (a/alts!! [errors (a/timeout 15000)])))
+            zero (send-until-error "This request must not reach the model.")
+            one (send-until-error {:prompt prompt :max-tool-turns 1})]
+        {:zero zero :one one :calls @calls}))))
+
 (def ^:private tool-name "fixture_lookup")
 (def ^:private tickets
   [["call-fixture-17" "NW-17" "zone:17/northwest"]
@@ -146,6 +169,7 @@
    (try
      (spit "result.edn" (pr-str (case mode
                                   "text" (run-turn! base-url prompt {})
+                                  "budget" (budgeted-turns! base-url prompt)
                                   "tool" (tool-turn! base-url prompt)
                                   "manual-resume" (manual-resume-turn! base-url prompt)
                                   "continue-permission" (continue-permission! base-url prompt))))
@@ -164,6 +188,19 @@
     ;; The runtime can prepend a timestamp and context to the user message.
     (is (= (last (str/split-lines (:content last-message))) fixture/prompt))
     (is (= event {:type :copilot/assistant.message :content fixture/answer}))))
+
+(deftest ^:native native-logical-model-turn-budget
+  (let [{:keys [event requests]} (fixture/exercise-turn!
+                                  ["-m" "github.copilot-sdk.native-offline-test" "budget"]
+                                  (fn [history]
+                                    (when (> (count history) 1) (throw (ex-info "Turn exceeded its model budget" {})))
+                                    [[{:role "assistant" :tool_calls [{:index 0 :id "call-one" :type "function"
+                                                                       :function {:name "fixture_ordinary" :arguments "{}"}}]}]
+                                     "tool_calls"]))]
+    (is (= event {:zero "max_tool_turns" :one "max_tool_turns" :calls ["fixture_ordinary"]}))
+    (is (= (count requests) 1))
+    (is (= (mapv #(get-in % [:function :name]) (:tools (first requests))) ["fixture_ordinary"]))
+    (is (= (last (str/split-lines (:content (last (:messages (first requests)))))) fixture/prompt))))
 
 (defn- tool-model [calls history]
   (let [request (peek history)]

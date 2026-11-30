@@ -184,7 +184,7 @@ jobs:
           GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
         run: |
           set -euo pipefail
-          git add build.clj README.md doc/getting-started.md CHANGELOG.md doc/api
+          git add build.clj doc/getting-started.md CHANGELOG.md doc/api
           if git diff --cached --quiet; then
             echo "No changes to commit — skipping PR."
             echo "skip=true" >> "$GITHUB_OUTPUT"

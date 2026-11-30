@@ -226,6 +226,10 @@
           "type": "boolean",
           "description": "Whether this definition replaces a built-in tool with the same name."
         },
+        "onlyOverridesBuiltInTool": {
+          "type": "boolean",
+          "description": "Replace a same-named built-in only when it exists for the executing model.\nOtherwise ignore this tool. This takes precedence over `overridesBuiltInTool`."
+        },
         "skipPermission": {
           "type": "boolean",
           "description": "Whether execution bypasses the normal tool permission prompt."
@@ -238,6 +242,10 @@
         "defer": {
           "$ref": "#/definitions/ProtocolExternalToolDefer",
           "description": "Tool-loading deferral policy."
+        },
+        "exposure": {
+          "$ref": "#/definitions/ProtocolExternalToolExposure",
+          "description": "Controls how agents receive this tool. Omitted or `automatic` preserves\nnormal tool selection. `explicit` makes the tool available only to custom\nagents whose `tools` list names it. This controls model-visible exposure,\nnot permission to execute the tool."
         },
         "isTerminal": {
           "type": "boolean",
@@ -266,6 +274,20 @@
       "additionalProperties": false,
       "description": "Serializable definition of a caller-implemented tool whose execution is handled over the SDK connection.",
       "title": "ProtocolExternalToolDefinition",
+      "stability": "experimental"
+    },
+    "ProtocolExternalToolExposure": {
+      "type": "string",
+      "enum": [
+        "automatic",
+        "explicit"
+      ],
+      "description": "Controls how agents receive an external tool definition. This is a visibility policy, not an execution permission.",
+      "title": "ProtocolExternalToolExposure",
+      "x-enumDescriptions": {
+        "automatic": "Use normal tool selection: the default agent receives the tool, unrestricted custom agents inherit it, and custom agents with tool lists receive it only when listed.",
+        "explicit": "Expose the tool only to custom agents whose tools list explicitly names it."
+      },
       "stability": "experimental"
     },
     "ProtocolExternalToolNamespace": {

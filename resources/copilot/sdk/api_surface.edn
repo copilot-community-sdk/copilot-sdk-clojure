@@ -558,6 +558,7 @@
   :copilot.sdk.specs/json-scalar
   :copilot.sdk.specs/json-value
   :copilot.sdk.specs/log-level
+  :copilot.sdk.specs/max-tool-turns
   :copilot.sdk.specs/mcp-call-tool-result
   :copilot.sdk.specs/non-blank-string
   :copilot.sdk.specs/result-type

@@ -93,6 +93,40 @@
                           [{:mcp {:servers {"s" {:type :sse :url "u" :defer-tools :always}}}} [:mcp :servers "s" :defer-tools]]]]
         (is (= (error-path #(build bad)) path))))))
 
+(deftest logical-model-turn-limits
+  (let [agent {:name "review" :prompt "Review the change."}
+        opts {:execution {:max-tool-turns 0}
+              :agents {:definitions [agent (assoc agent :name "bounded" :max-tool-turns 4294967295)]}}]
+    (doseq [resume? [false true]]
+      (let [build #(open-params resume? coding %)
+            p (wire (build opts))]
+        (is (= (get p "execution") {"maxToolTurns" 0}))
+        (is (= (mapv #(get % "maxToolTurns" ::absent) (get-in p ["agents" "definitions"]))
+               [::absent 4294967295]))
+        (is (= (get (build {}) "execution") {}))
+        (doseq [bad [nil -1 4294967296 1.5]]
+          (is (= (error-path #(build {:execution {:max-tool-turns bad}})) [:execution :max-tool-turns]))
+          (is (= (error-path #(build {:agents {:definitions [(assoc agent :max-tool-turns bad)]}}))
+                 [:agents :definitions 0 :max-tool-turns])))))
+    (is (nil? (options/open-options-patch coding opts)))
+    (is (= (wire (options/send-params "s" {:prompt "go" :max-tool-turns 0}))
+           {"sessionId" "s" "prompt" "go" "maxToolTurns" 0}))
+    (doseq [message [{:max-tool-turns nil} {:max-tool-turns 4294967296}
+                     {:mode :immediate :max-tool-turns 1}]]
+      (is (= (error-path #(options/send-params "s" (assoc message :prompt "go"))) [:max-tool-turns])))))
+
+(deftest conditional-built-in-tool-overrides
+  (doseq [resume? [false true]]
+    (let [defs [{:name "omitted"} {:name "off" :only-overrides-built-in-tool? false}
+                {:name "on" :only-overrides-built-in-tool? true :overrides-built-in-tool? true}]
+          opts {:tools {:definitions defs}}
+          tools (get-in (wire (open-params resume? coding opts)) ["tools" "definitions"])]
+      (is (= (mapv #(get % "onlyOverridesBuiltInTool" ::absent) tools) [::absent false true]))
+      (is (true? (get (last tools) "overridesBuiltInTool")))
+      (is (nil? (options/open-options-patch coding opts)))
+      (is (= (error-path #(open-params resume? coding (assoc-in opts [:tools :definitions 0 :only-overrides-built-in-tool?] nil)))
+             [:tools :definitions 0 :only-overrides-built-in-tool?])))))
+
 (deftest stable-agent-mcp-policy-and-provider-routing
   (let [servers {"Build-TOOLS_2" {:command "server" :working-directory "." :tools []
                                   :env {"User_KEY" "${LITERAL}"}}

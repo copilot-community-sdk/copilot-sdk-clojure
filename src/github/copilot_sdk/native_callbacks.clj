@@ -302,8 +302,8 @@
       (throw (ex-info "Callback connection is closed" {:type :connection-closed})))
     owner))
 
-(defn- tool-handler [{:keys [name parameters handler overrides-built-in-tool?]}]
-  (if (and handler (= name "apply_patch") overrides-built-in-tool?
+(defn- tool-handler [{:keys [name parameters handler overrides-built-in-tool? only-overrides-built-in-tool?]}]
+  (if (and handler (= name "apply_patch") (or overrides-built-in-tool? only-overrides-built-in-tool?)
            (= "string" (get parameters :type (get parameters "type"))))
     (fn [args invocation]
       (let [input (if (map? args) (get args :input (get args "input")) args)]

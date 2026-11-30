@@ -46,12 +46,12 @@ detaches the handle; it does not erase history.
 
 ## Install and migrate
 
-Community SDK version in this checkout: `2.0.3.0-SNAPSHOT`. A checkout version
-does not establish that the artifact is available from Maven Central.
-Use the checkout as a [local dependency](./doc/getting-started.md). Add the
-matching `com.microsoft/copilot-sdk-runtime` platform classifier, version
-`2.0.3`. The pinned runtime is `1.0.116`, SDK protocol `4`. `bb jar` builds
-the community SDK locally without bundling the platform binary or publishing.
+Use this checkout as a local dependency. Add **one** platform JAR from the
+[upstream runtime dependency](https://central.sonatype.com/artifact/com.microsoft/copilot-sdk-runtime).
+Use the version in the matching native alias in [`deps.edn`](./deps.edn),
+not the latest Maven version. [Getting started](./doc/getting-started.md#add-the-sdk-to-another-application)
+has a copyable example. `bb jar` builds the community SDK without bundling
+the platform binary or publishing it.
 
 | I want to… | Start here |
 |---|---|
@@ -63,7 +63,7 @@ the community SDK locally without bundling the platform binary or publishing.
 | Verify the JAR from another JVM before release | [Candidate and release checks](./PUBLISHING.md) |
 
 The compatibility target is the **stable in-process** surface of the
-[upstream Node.js SDK at 2.0.3](https://github.com/microsoft/copilot-sdk/tree/5671812ecd4ce58ee040e9a41d98da2f849c8095/nodejs),
+[upstream Node.js SDK](https://github.com/microsoft/copilot-sdk) for that release,
 not every generated RPC or experimental extension. In-process hosting is not
 a security sandbox: a Rust panic terminates the host JVM. If you need a
 separate CLI process, TCP, or a parent extension host, keep using the

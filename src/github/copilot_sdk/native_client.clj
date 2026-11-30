@@ -299,13 +299,23 @@
        (try (.isAbsolute (.toPath (java.io.File. ^String path)))
             (catch java.nio.file.InvalidPathException _ false))))
 
+(defn- oauth-app-value? [s]
+  ;; Node validates with ECMAScript trim(), but sends the original string.
+  (and (string? s) (not (re-matches #"[\s\p{Z}\uFEFF]*" s))))
+
 (defn- client-settings [opts]
   (let [model-options (:models opts)
         plugins (:plugins opts)
         trace (get-in opts [:observability :on-get-trace-context])
         info-keys {:application-name "editorName" :application-version "editorVersion"
                    :integration-name "extensionName" :integration-version "extensionVersion"}
-        info (:client-info opts)]
+        info (:client-info opts)
+        oauth (when (map? (:github opts)) (select-keys (:github opts) [:client-id :client-secret]))]
+    (when (seq oauth)
+      (when-not (oauth-app-value? (:client-id oauth))
+        (throw (ex-info "GitHub OAuth requires a nonblank client ID" {:path [:github :client-id]})))
+      (when (and (contains? oauth :client-secret) (not (oauth-app-value? (:client-secret oauth))))
+        (throw (ex-info "GitHub OAuth client secret must be nonblank" {:path [:github :client-secret]}))))
     (when (and (contains? opts :models)
                (not (and (map? model-options) (every? #{:on-list} (keys model-options))
                          (or (not (contains? model-options :on-list)) (fn? (:on-list model-options))))))
@@ -325,14 +335,19 @@
           (when-not (and (vector? paths) (every? absolute-path? paths))
             (throw (ex-info "Expected a vector of absolute host paths" {:path [:plugins :builtin-directories]}))))))
     {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins)
+             (seq oauth) (update :github dissoc :client-id :client-secret)
              (some? trace) (update :observability dissoc :on-get-trace-context))
-     :identity (into {} (keep (fn [[k v]] (when (seq v) [(info-keys k) v]))) info)}))
+     :connect (let [identity (into {} (keep (fn [[k v]] (when (seq v) [(info-keys k) v]))) info)]
+                (cond-> {}
+                  (seq identity) (assoc "clientInfo" identity)
+                  (seq oauth) (assoc "githubClientId" (:client-id oauth))
+                  (contains? oauth :client-secret) (assoc "githubClientSecret" (:client-secret oauth))))}))
 
 (defn open-client! [opts]
   (when-not (spec/valid? ::specs/client-options opts)
     (throw (ex-info "Expected keyword client options with :mode :empty or :coding-agent"
                     {:type :invalid-client-options})))
-  (let [{:keys [identity] host-opts :host} (client-settings opts)
+  (let [{:keys [connect] host-opts :host} (client-settings opts)
         fs-config (:session-fs opts)
         fs-params (when (contains? opts :session-fs) (fs/provider-params fs-config))
         rollback (volatile! [])]
@@ -362,7 +377,7 @@
             discover (discovery/open! conn opts)
             _ (vswap! rollback conj #(discovery/close! discover))
             _ (configure-ui! (boolean (:run-on-ui-thread opts)))
-            hello (rpc/send-request! conn "connect" (if (seq identity) {"clientInfo" identity} {}) 10000)
+            hello (rpc/send-request! conn "connect" connect 10000)
             v (:protocol-version hello)]
         (when-not (= v 4)
           (throw (ex-info "Native runtime does not speak SDK protocol 4"

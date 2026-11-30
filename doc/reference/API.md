@@ -374,13 +374,19 @@ three actions. Content accompanying `:decline` or `:cancel` is not consent:
 | `:mode` | `:empty` or `:coding-agent` | Required. There is no default to start a subprocess. |
 | `:base-directory` | Nonblank string | Copilot session and cache root, not a boundary for all process writes. Required for `:empty` unless you supply `:session-fs`. Use a directory private to the tenant or application; see [deployment limits](../getting-started.md#add-the-sdk-to-another-application). |
 | `:session-fs` | Map | Omitted uses the runtime's own filesystem. Requires the matching provider on each create/resume; see below. |
-| `:github` | Map | Optional `:token` string and `:use-logged-in-user?` boolean. Automatic login is off by default in `:empty`; `:coding-agent` can use the logged-in user when no token is supplied. |
+| `:github` | Map | Optional `:token` string and `:use-logged-in-user?` boolean. Automatic login is off by default in `:empty`; `:coding-agent` can use the logged-in user when no token is supplied. For runtime-managed GitHub.com sign-in, see below. |
 | `:client-info` | Map | Optional string `:application-name`, `:application-version`, `:integration-name`, and `:integration-version` identify the host at connection time. |
 | `:models` | Map | Optional zero-argument `:on-list` supplies a vector of model descriptions, directly or on a core.async channel. Omit to use the runtime's list. |
 | `:plugins` | Map | `:builtin-directories` is a vector of trusted absolute host paths. Omitted or `[]` registers none. This is distinct from session-level plugin discovery. |
 | `:run-on-ui-thread` | Function of one action | Optional desktop integration. Have the application's UI thread invoke the supplied zero-argument action exactly once, and wait for it to finish before returning. Omit on headless hosts. |
 | `:session-idle-timeout-seconds` | Nonnegative integer | Omit for the native runtime's timeout policy. |
 | `:observability` | Map | Optional `:log-level`: `:none`, `:error`, `:warning`, `:info`, `:debug`, or `:all`. A zero-argument `:on-get-trace-context` can supply `:traceparent` and `:tracestate`. `:telemetry` configures the native host's OpenTelemetry exporter. |
+
+To use your own GitHub.com OAuth app, set `[:github :client-id]` on the
+client. Browser sign-in also needs `[:github :client-secret]`; device sign-in
+and Entra-to-GitHub exchange do not. Both values must be nonblank strings.
+Omit both for the built-in app. These settings apply at connection time, not
+to a session or to a token your application already obtained.
 
 `:coding-agent` is for a host that intends normal coding capabilities. In
 `:empty` mode the SDK removes ambient GitHub/Copilot token settings **from the
@@ -490,6 +496,7 @@ substitute for omission. Common configuration groups are listed below.
 | `:extension-paths` | Vector of host-trusted standalone extension entry files. Relative paths resolve against this request's working directory. | Omission or `[]` on owning resume removes previous entries. Supplying a path does not enable extensions or grant permissions. |
 | `:inference` | `:reasoning-effort` string, `:reasoning-summary` keyword, `:context-tier`, and named provider/model vectors. | The named catalog is experimental upstream. `:default-provider` accepts a name or explicit `nil`. See [Getting started](../getting-started.md) for a complete catalog. |
 | `:events` | `:streaming?`, `:include-sub-agent-streaming-events?`, optional `(fn [event] ...)` at `:on-event`. | Streaming is not requested unless configured. Each client has 16 `:on-event` workers; [subscriptions](#events-and-history) do not use them. |
+| `:execution` | `:max-tool-turns` is an integer from 0 to 4294967295. Each logical model turn counts, even if it requests no tools. Retries within a turn and auxiliary model calls do not count. | Omit for no cap on create or to retain the saved limit on resume. Zero prevents the first primary call. Local sessions only; not supported by Fusion. |
 | `:tools` | Vectors `:available-tools`, `:excluded-tools`, `:definitions`; optional `:search` and `:large-output` maps. | `:empty` requires an explicit `:available-tools` on create **and** resume. `[]` means no tools; a bare `"*"` is not an allowlist. |
 | `:permissions` | `:on-request` takes a request and invocation context. | Omitting a handler does **not** mean approve. |
 | `:github` | Session `:token` or `:token-provider`; `:capi` options include `:enabled?` and `:auto-tier`. | No provider callback unless registered. Do not specify both session token forms. |
@@ -652,7 +659,7 @@ These are configuration examples, not servers bundled with the SDK.
 | Local MCP server | `:command` is required. Omitted `:type`, `:stdio`, and `:local` select a subprocess. Optional `:args` is a vector of strings, `:env` a string-to-string map, and `:working-directory` a string. |
 | Remote MCP server | `:type` (`:http` or `:sse`) and `:url` are required. Optional `:headers` is a string-to-string map. Do not store credentials in source. |
 | Either server | `:timeout` is in milliseconds. Optional `:defer-tools :auto` allows deferral behind tool search; `:never` keeps the server's tools in the initial list. Omit it for the runtime default. Server `:tools` omitted or `["*"]` includes all its tools; `[]` includes none. This is not the session's tool allowlist or a permission grant. |
-| Custom agent | `:name` and `:prompt` are required. Agent `:tools` omitted or `nil` does not restrict tools further; `[]` selects none. `:model-policy :required` requires the configured `:model`; omitted policy permits fallback. Per-agent `:hooks` maps event-name strings to vectors of declarative actions, not Clojure functions. |
+| Custom agent | `:name` and `:prompt` are required. Agent `:tools` omitted or `nil` does not restrict tools further; `[]` selects none. `:model-policy :required` requires the configured `:model`; omitted policy permits fallback. A local subagent can set its own `:max-tool-turns`; otherwise it inherits the parent's limit, subject to tighter built-in limits. Per-agent `:hooks` maps event-name strings to vectors of declarative actions, not Clojure functions. |
 
 ### Tool and permission callbacks
 
@@ -683,6 +690,13 @@ use `{:kind :reject}` for other requests.
 Pass this map, together with explicit model configuration, to `with-session`.
 Tool execution and permission decisions run in the application. Do not
 attribute an automated decision to a person.
+
+On a tool definition, `:only-overrides-built-in-tool? true` replaces the
+same-named built-in only if it exists for the session and executing model,
+before tool filters apply. Otherwise the runtime ignores the definition.
+By contrast, `:overrides-built-in-tool? true` also adds an ordinary tool
+when no built-in matches. The conditional flag wins when both are true.
+Neither grants permission. Omit both or use `false` for an ordinary tool.
 
 Each session runs up to two tool, permission, command, or MCP OAuth
 callbacks at a time. A busy session queues up to 16 more in arrival order.
@@ -760,6 +774,12 @@ or manual decision can include its matching string `:selected-option-id`
 on `:approve-once`, `:approve-for-session`, `:approved`, `:user-not-available`,
 or `:denied-interactively-by-user`. Omit it when no option was selected.
 The option ID does not attribute a decision to a person.
+For extension launch approval, match the incoming `"extension-launch"` kind
+and its `:extension-name`; new launch requests need not include `:capabilities`.
+Use `{:kind :extension-launch :extension-name name}` for a reusable session
+or location approval. Do not send the old `:extension-permission-access`
+kind. A launch approval does not grant access to sensitive environment variables.
+
 If `respond!!` throws a JSON-RPC invalid-parameters error (`-32602`),
 you can correct the answer on the same live handle unless the request has
 since completed or been aborted. Do not retry an ambiguous delivery. A
@@ -895,7 +915,7 @@ the SDK validates or fills missing fields. Check values your handler needs.
 
 | Handler under `[:hooks :handlers]` | Hook-specific input | Optional result fields |
 |---|---|---|
-| `:on-pre-tool-use` | `:tool-name`, `:tool-args`, optional `:tool-call-id` | `:permission-decision` (`:allow`, `:deny`, `:ask`), `:permission-decision-reason`, `:modified-args` (JSON), `:additional-context`, `:suppress-output?` |
+| `:on-pre-tool-use` | `:tool-name`, `:tool-args`, optional `:tool-call-id` | `:permission-decision` (`:allow`, `:deny`, `:ask`), `:permission-decision-reason`, `:modified-args` (JSON; ignored with `:ask`), `:additional-context`, `:suppress-output?` |
 | `:on-pre-mcp-tool-call` | `:server-name`, `:tool-name`, `:arguments`, optional `:tool-call-id` and `:_meta` | `:meta-to-use`: omit to retain metadata, a map to replace it, or `nil` to clear hook-controlled metadata, not runtime-owned keys. |
 | `:on-post-tool-use` | Successful `:tool-result`, `:tool-name`, `:tool-args`, optional `:tool-call-id` | `:modified-result` (structured tool result with `:text-result-for-llm` and `:result-type`), `:additional-context`, `:suppress-output?` |
 | `:on-post-tool-use-failure` | `:tool-name`, `:tool-args`, `:error` string, optional `:tool-call-id`; no full tool result | `:additional-context` for the model. This hook handles `:failure`, not rejection, denial, or timeout. |
@@ -993,10 +1013,25 @@ from an attachment, a model response, or a message's source.
 | `:prompt` | String | Required in a message map. |
 | `:timeout-ms` | Positive integer, at most 2147483647 | `start-turn!` and `send-and-wait!!` only; defaults to 60000. A timeout ends the local wait, **not** the agent's work. Do not retry blindly. |
 | `:mode` | `:enqueue` or `:immediate` | Omitted uses the runtime delivery mode. Immediate steering cannot request structured output. |
+| `:max-tool-turns` | Integer from 0 to 4294967295 | Override the session limit for this request. Omit to keep the session default. Not valid with `:mode :immediate`. |
 | `:agent-mode` | `:interactive`, `:plan`, `:autopilot`, or `:shell` | Omitted uses the session mode. |
 | `:attachments` | Vector of attachment maps | Omitted sends none. Examples: `{:type :file :path path}`, `{:type :blob :data base64-text :mime-type media-type}`. |
 | `:response-schema` | JSON Schema map | Omit for normal text. A structured wait requires a nonblank final root assistant response without tool requests; otherwise it fails. The result is still an event, not a parsed JSON map. |
 | `:source`, `:display-prompt`, `:client-turn-id`, `:request-headers` | Source (`:user`, `:system`, agent or automation ID map), display string, application turn ID, string-to-string headers | Omit unless needed. |
+
+For example, allow one model turn on an open local session:
+
+```clojure
+(require '[copilot.sdk.helpers :as h])
+
+(defn answer-in-one-turn [session question]
+  (h/query!! session {:prompt question :max-tool-turns 1}))
+```
+
+Tools requested on the last allowed turn still run. If another turn is
+needed, the runtime emits `:copilot/session.error` with `:error-type`
+`"max_tool_turns"` instead of making that model call. Session start and
+resume events can report the session's `:max-tool-turns` in their data.
 
 ## Events and history
 

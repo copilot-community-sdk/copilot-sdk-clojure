@@ -55,7 +55,7 @@ live progress, choose the primitives below.
 
 In-process is not a sandbox. Tool handlers, approved actions, model requests,
 and native code run with the application's permissions. A Rust panic in
-the bundled 2.0.3 runtime terminates the JVM. Enforce your own
+the bundled runtime terminates the JVM. Enforce your own
 credential, filesystem, network, and tenant boundaries. For the install
 recipe, see [Getting started](../getting-started.md).
 
@@ -155,7 +155,7 @@ See the [provider function signatures](../reference/API.md#session-filesystem)
 before moving session state into your application's storage.
 
 The [pinned 1.x reference](https://github.com/copilot-community-sdk/copilot-sdk-clojure/blob/01246672fc5fb8e8f2b50437eea6a55145e54934/doc/reference/API.md)
-and [upstream 2.0.3 breaking changes](https://github.com/microsoft/copilot-sdk/blob/5671812ecd4ce58ee040e9a41d98da2f849c8095/docs/v2-breaking-changes.md)
+and [upstream 2.x breaking changes](https://github.com/microsoft/copilot-sdk/blob/b37e9a311f9fb6a7c31a568af13369ea059aa3e9/docs/v2-breaking-changes.md)
 are useful for comparison. Use the [Clojure 2.x API reference](../reference/API.md)
 for actual function names, return shapes, and configuration.
 

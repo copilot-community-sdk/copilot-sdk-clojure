@@ -107,7 +107,7 @@
    :custom-tool [{:tool-name string?}]
    :extension-management [{} {:operation string?}]
    :workflow [{} {:approval-key string?}]
-   :extension-permission-access [{:extension-name string?}]
+   :extension-launch [{:extension-name string?}]
    :extension-env-access [{:extension-name string? :environment-variables nonempty-strings?}]})
 
 (defn- variant [shapes {:keys [kind] :as value}]

@@ -7,7 +7,7 @@
   (:import [java.io File]))
 
 (def lib 'io.github.copilot-community-sdk/copilot-sdk-clojure)
-(def version "2.0.3.0-SNAPSHOT")
+(def version "2.0.4.0-SNAPSHOT")
 (def class-dir "target/classes")
 
 (defn- try-sh
@@ -226,10 +226,6 @@
 
 (defn release "Alias for deploy-central." [opts] (deploy-central opts))
 
-(def ^:private install-doc-files
-  "Guides that name the community SDK version, not the runtime classifier version."
-  ["README.md" "doc/getting-started.md"])
-
 (defn- update-version-in-files!
   "Update version string in all files that reference it."
   [new-version]
@@ -244,14 +240,14 @@
         (throw (ex-info "Failed to update version in build.clj" {}))))
     (spit "build.clj" updated))
   ;; Do not rewrite the independently pinned platform artifact.
-  (doseq [file install-doc-files]
-    (let [content (slurp file)
-          label "Community SDK version in this checkout:"
-          marker (re-pattern (str label " `[^`\\n]+`"))]
-      (when-not (re-find marker content)
-        (throw (ex-info "Community SDK version missing from installation guide" {:path file})))
-      (spit file (str/replace-first content marker (str label " `" new-version "`")))))
-  (println "Updated: build.clj," (str/join ", " install-doc-files)))
+  (let [file "doc/getting-started.md"
+        content (slurp file)
+        label "Community SDK version in this checkout:"
+        marker (re-pattern (str label " `[^`\\n]+`"))]
+    (when-not (re-find marker content)
+      (throw (ex-info "Community SDK version missing from installation guide" {:path file})))
+    (spit file (str/replace-first content marker (str label " `" new-version "`")))
+    (println "Updated: build.clj," file)))
 
 (def ^:private upstream-version-re
   "Matches an upstream version: X.Y.Z or X.Y.Z-(alpha|beta|preview|rc).N."

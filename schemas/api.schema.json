@@ -112,6 +112,47 @@
         },
         "stability": "experimental"
       },
+      "transports": {
+        "start": {
+          "rpcMethod": "host.transports.start",
+          "description": "Starts a runtime-owned JSON-RPC or ACP transport on this connection's existing engine. Requires native SDK host-controller admission; ordinary protocol clients cannot start listeners. The runtime owns connections and cleanup.",
+          "params": {
+            "$ref": "#/definitions/HostTransportStartRequest",
+            "description": "Starts a transport on the caller's existing runtime host. Requires private admission of the owning native SDK connection."
+          },
+          "result": {
+            "$ref": "#/definitions/HostTransportStartResult",
+            "description": "A transport that is ready to accept requests on the existing runtime engine."
+          },
+          "stability": "experimental"
+        },
+        "stop": {
+          "rpcMethod": "host.transports.stop",
+          "description": "Stops a transport owned by this SDK connection and waits for its connections to finish cleanup. Does not stop the runtime host or other transports.",
+          "params": {
+            "$ref": "#/definitions/HostTransportRequest",
+            "description": "Selects a transport owned by this SDK connection."
+          },
+          "result": {
+            "$ref": "#/definitions/HostEmptyResult",
+            "description": "Empty acknowledgement for a completed host lifecycle operation."
+          },
+          "stability": "experimental"
+        },
+        "wait": {
+          "rpcMethod": "host.transports.wait",
+          "description": "Waits for an owned transport to end and reports transport failures. Waiting does not request shutdown; owner disconnection or runtime shutdown stops the transport.",
+          "params": {
+            "$ref": "#/definitions/HostTransportRequest",
+            "description": "Selects a transport owned by this SDK connection."
+          },
+          "result": {
+            "$ref": "#/definitions/HostEmptyResult",
+            "description": "Empty acknowledgement for a completed host lifecycle operation."
+          },
+          "stability": "experimental"
+        }
+      },
       "dispose": {
         "rpcMethod": "host.dispose",
         "description": "Stops a listener owned by this SDK connection and joins its cleanup without deleting sessions.",
@@ -124,6 +165,20 @@
           "description": "Empty acknowledgement for a completed host lifecycle operation."
         },
         "stability": "experimental"
+      },
+      "callbacks": {
+        "register": {
+          "rpcMethod": "host.callbacks.register",
+          "description": "Registers narrow foreground and controller-local spawn callbacks on the original SDK-owned runtime connection. Other connections cannot register them. Replaces this owner's previous registration and cancels its pending callbacks. Omitted flags disable their callback; disabling both clears the registration. The runtime keeps canonical session ownership.",
+          "params": {
+            "$ref": "#/definitions/HostCallbacksRegisterRequest",
+            "description": "Callbacks supplied by the original SDK-owned runtime controller."
+          },
+          "result": {
+            "type": "null"
+          },
+          "stability": "experimental"
+        }
       },
       "setSessionCreationPolicy": {
         "rpcMethod": "host.setSessionCreationPolicy",
@@ -754,6 +809,19 @@
           "stability": "experimental"
         }
       },
+      "scanDirectories": {
+        "rpcMethod": "plugins.scanDirectories",
+        "description": "Inspects explicit plugin directories without installation or activation. Configuration editors can preview recognized mounts and manifest diagnostics in caller precedence order.",
+        "params": {
+          "$ref": "#/definitions/PluginsScanDirectoriesRequest",
+          "description": "Explicit directories to inspect without installing or activating their contents."
+        },
+        "result": {
+          "$ref": "#/definitions/PluginsScanDirectoriesResult",
+          "description": "Recognized directory mounts and their manifest diagnostics."
+        },
+        "stability": "experimental"
+      },
       "sources": {
         "resolve": {
           "rpcMethod": "plugins.sources.resolve",
@@ -980,6 +1048,39 @@
           "stability": "experimental"
         }
       },
+      "load": {
+        "rpcMethod": "skills.load",
+        "description": "Loads complete local skill definitions for editor previews and inline expansion. The runtime resolves configured sources, plugin activation, trust, and cache invalidation. Explicit source inputs support clients with their own discovery scope.",
+        "params": {
+          "$ref": "#/definitions/SkillsLoadRequest",
+          "description": "Local discovery options. The runtime owns configuration, parsing, and caches."
+        },
+        "result": {
+          "$ref": "#/definitions/SkillsLoadResult",
+          "description": "Parsed definitions and source diagnostics from one canonical runtime load."
+        },
+        "stability": "experimental"
+      },
+      "invalidate": {
+        "rpcMethod": "skills.invalidate",
+        "description": "Invalidates the runtime's parsed skill cache and returns its new generation. The next load reads source definitions again.",
+        "params": null,
+        "result": {
+          "$ref": "#/definitions/SkillsCacheGeneration",
+          "description": "Current runtime skill cache generation."
+        },
+        "stability": "experimental"
+      },
+      "getCacheGeneration": {
+        "rpcMethod": "skills.getCacheGeneration",
+        "description": "Reads the runtime's skill cache generation without scanning source directories.",
+        "params": null,
+        "result": {
+          "$ref": "#/definitions/SkillsCacheGeneration",
+          "description": "Current runtime skill cache generation."
+        },
+        "stability": "experimental"
+      },
       "discover": {
         "rpcMethod": "skills.discover",
         "description": "Discovers skills across global and project sources.",
@@ -1110,6 +1211,16 @@
         "result": {
           "$ref": "#/definitions/AccountLogoutResult",
           "description": "Logout result indicating if more users remain"
+        },
+        "stability": "experimental"
+      },
+      "logoutCurrent": {
+        "rpcMethod": "account.logoutCurrent",
+        "description": "Signs out the original connection's active Copilot-managed GitHub identity and clears its active authentication publication. Returns false when no identity exists. Refuses credentials owned by an environment variable, GitHub CLI, or an external host before changing authentication. Unlike account.logout, this does not immediately select a different saved account.",
+        "params": null,
+        "result": {
+          "type": "boolean",
+          "description": "Whether an active Copilot-managed identity was signed out."
         },
         "stability": "experimental"
       },
@@ -1485,6 +1596,43 @@
         "result": {
           "$ref": "#/definitions/SessionsFindByPrefixResult",
           "description": "Session ID matching the prefix, omitted when no unique match exists."
+        },
+        "stability": "experimental"
+      },
+      "resolvePersistedPrefix": {
+        "rpcMethod": "sessions.resolvePersistedPrefix",
+        "description": "Resolves a UUID prefix across persisted sessions, including incomplete and detached sessions. Requires a trusted in-process CLI host.",
+        "params": {
+          "$ref": "#/definitions/SessionsFindByPrefixRequest",
+          "description": "UUID prefix to resolve to a unique session ID."
+        },
+        "result": {
+          "$ref": "#/definitions/SessionsFindByPrefixResult",
+          "description": "Session ID matching the prefix, omitted when no unique match exists."
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
+      "prepareProcessExit": {
+        "rpcMethod": "sessions.prepareProcessExit",
+        "description": "Applies process-exit flush limits to every current session before a trusted in-process host closes its protocol connections. This changes neither admission nor session lifetime; the host still owns its shutdown order.",
+        "params": null,
+        "result": {
+          "type": "null"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
+      "findByName": {
+        "rpcMethod": "sessions.findByName",
+        "description": "Finds all exact friendly-name candidates in the configured or explicitly selected local session profile without opening sessions or reading history. Matches persisted workspace names, not deprecated summaries. Unreadable or malformed candidate metadata is skipped. A missing store returns no matches; other store enumeration errors fail the request.",
+        "params": {
+          "$ref": "#/definitions/SessionsFindByNameRequest",
+          "description": "Friendly name to find in the configured or explicitly selected session profile."
+        },
+        "result": {
+          "$ref": "#/definitions/SessionsFindByNameResult",
+          "description": "All local persisted name candidates, including candidates without resumable history."
         },
         "stability": "experimental"
       },
@@ -3538,6 +3686,19 @@
           },
           "stability": "experimental",
           "visibility": "internal"
+        },
+        "addTrusted": {
+          "rpcMethod": "permissions.folderTrust.addTrusted",
+          "description": "Remembers a local folder in the caller's persisted trusted-folders list without creating or changing a session. CLI-backed desktop hosts can use this before session creation through their existing CLI-owned SDK connection. The runtime canonicalizes the path and applies its existing Git-root and atomic persistence rules. An explicit configDir selects the caller's configuration root; otherwise COPILOT_HOME and the OS home apply, not the server or session root. Rejects persistence failures with the existing Failed to add trusted folder prefix. Requires a live, privately admitted CLI host connection or direct internal runtime dispatch. Ordinary SDK clients and AHP peers cannot grant this local trust.",
+          "params": {
+            "$ref": "#/definitions/FolderTrustAddTrustedParams",
+            "description": "Local folder and configuration root for persistent trust."
+          },
+          "result": {
+            "$ref": "#/definitions/PermissionsFolderTrustAddTrustedResult",
+            "description": "Indicates whether the operation succeeded."
+          },
+          "stability": "experimental"
         }
       },
       "evaluateManagedPolicy": {
@@ -4549,6 +4710,22 @@
       },
       "stability": "experimental"
     },
+    "telemetry": {
+      "setHostEditorAttribution": {
+        "rpcMethod": "telemetry.setHostEditorAttribution",
+        "description": "Updates the trusted in-process CLI host's process-wide editor attribution after protocol negotiation. The runtime validates bounded editor names and versions before telemetry export. An omitted or unrecognized editor clears attribution. This method requires private CLI host admission; request metadata never establishes authority.",
+        "params": {
+          "$ref": "#/definitions/HostEditorAttributionRequest",
+          "description": "Editor identity for the trusted host's process-wide usage attribution.",
+          "visibility": "internal"
+        },
+        "result": {
+          "type": "null"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      }
+    },
     "connect": {
       "rpcMethod": "connect",
       "description": "Performs the SDK server connection handshake and validates the optional connection token. Marked internal because this is JSON-RPC transport plumbing invoked automatically by an SDK client's own `connect()` wrapper, not a user-facing method. Stays internal as long as the SDK client owns the handshake; would only become public if the SDK ever exposed the raw schema surface to consumers without a connection wrapper.",
@@ -4901,6 +5078,98 @@
             "type": "null"
           },
           "stability": "experimental"
+        },
+        "read": {
+          "rpcMethod": "mcp.config.read",
+          "description": "Reads a persisted MCP document or fresh raw user membership from the selected MCP configuration root. Uses a separate result to preserve existing normalized list response construction in all SDKs.",
+          "params": {
+            "anyOf": [
+              {
+                "not": {}
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "configDir": {
+                    "type": "string",
+                    "description": "Configuration root override. Omitted uses the host's root without changing its authentication owner."
+                  },
+                  "subDir": {
+                    "type": "string",
+                    "description": "Configuration name beneath mcp-config. Omitted or empty selects mcp-config.json, with the existing extensionless fallback."
+                  },
+                  "view": {
+                    "$ref": "#/definitions/McpConfigReadView",
+                    "description": "Result view. Omitted or document returns persisted JSON. Membership returns fresh raw user names without reading or clearing the validated cache."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "Persisted MCP document or fresh raw membership selection. Does not change the existing normalized list response.",
+                "title": "McpConfigReadRequest",
+                "visibility": "internal",
+                "stability": "experimental"
+              }
+            ],
+            "description": "Persisted MCP document or fresh raw membership selection. Does not change the existing normalized list response.",
+            "title": "McpConfigReadRequest",
+            "visibility": "internal"
+          },
+          "result": {
+            "$ref": "#/definitions/McpConfigReadResult",
+            "description": "Persisted MCP document or raw user membership. Separate from the existing normalized list result to preserve public SDK construction patterns.",
+            "visibility": "internal"
+          },
+          "stability": "experimental",
+          "visibility": "internal"
+        },
+        "write": {
+          "rpcMethod": "mcp.config.write",
+          "description": "Writes a complete persisted MCP configuration document atomically under the existing installation ownership lease and updates its validated cache. Unlike per-server mutations, preserves document-level fields and bulk replacement semantics.",
+          "params": {
+            "$ref": "#/definitions/McpConfigWriteRequest",
+            "description": "Atomic bulk MCP document write. Uses the same runtime-owned installation leases, validation, metadata preservation, and cache update as persisted configuration writes.",
+            "visibility": "internal"
+          },
+          "result": {
+            "type": "null"
+          },
+          "stability": "experimental",
+          "visibility": "internal"
+        },
+        "files": {
+          "rpcMethod": "mcp.config.files",
+          "description": "Lists regular JSON files and their modification and birth times in the selected MCP configuration directory, using the existing platform metadata and ordering rules.",
+          "params": {
+            "anyOf": [
+              {
+                "not": {}
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "configDir": {
+                    "type": "string",
+                    "description": "Configuration root override. Omitted uses the host's root without changing its authentication owner."
+                  }
+                },
+                "additionalProperties": false,
+                "description": "MCP configuration directory selection for metadata enumeration.",
+                "title": "McpConfigFilesRequest",
+                "visibility": "internal",
+                "stability": "experimental"
+              }
+            ],
+            "description": "MCP configuration directory selection for metadata enumeration.",
+            "title": "McpConfigFilesRequest",
+            "visibility": "internal"
+          },
+          "result": {
+            "$ref": "#/definitions/McpConfigFilesResult",
+            "description": "Regular JSON files in the MCP configuration directory, newest modification time first. Unreadable or absent directories return an empty list.",
+            "visibility": "internal"
+          },
+          "stability": "experimental",
+          "visibility": "internal"
         },
         "update": {
           "rpcMethod": "mcp.config.update",
@@ -5334,6 +5603,19 @@
           "stability": "experimental"
         }
       },
+      "discoverPluginServers": {
+        "rpcMethod": "mcp.discoverPluginServers",
+        "description": "Previews MCP servers from an explicit plugin set without merging ambient user or workspace configuration or starting servers. Builtin selection uses only the runtime's registered builtin roots.",
+        "params": {
+          "$ref": "#/definitions/McpDiscoverPluginServersRequest",
+          "description": "Plugin-only MCP configuration preview, without ambient user or workspace servers."
+        },
+        "result": {
+          "$ref": "#/definitions/McpServersConfig",
+          "description": "MCP server configurations keyed by server name."
+        },
+        "stability": "experimental"
+      },
       "github": {
         "resolveForInvocation": {
           "rpcMethod": "mcp.github.resolveForInvocation",
@@ -5562,6 +5844,19 @@
       }
     },
     "agents": {
+      "validateSpawnAgentName": {
+        "rpcMethod": "agents.validateSpawnAgentName",
+        "description": "Validates an agent name against caller-visible custom agents and builtin names, with equivalent colon and slash namespaces. Does not discover or load agents; callers can check builtins first without consulting a custom-agent loader.",
+        "params": {
+          "$ref": "#/definitions/AgentsValidateSpawnAgentNameRequest",
+          "description": "Caller-visible agent identifiers for spawn validation. This operation does not load agents."
+        },
+        "result": {
+          "$ref": "#/definitions/AgentsValidateSpawnAgentNameResult",
+          "description": "Agent-name validation outcome. A rejection includes its reason and display message."
+        },
+        "stability": "experimental"
+      },
       "validateName": {
         "rpcMethod": "agents.validateName",
         "description": "Checks whether an agent name produces a usable filename, without filesystem access.",
@@ -5572,6 +5867,19 @@
         "result": {
           "$ref": "#/definitions/AgentsValidateNameResult",
           "description": "Whether the name produces a nonempty filename."
+        },
+        "stability": "experimental"
+      },
+      "validateSpawnCwd": {
+        "rpcMethod": "agents.validateSpawnCwd",
+        "description": "Validates a local working directory before spawn using the runtime host filesystem. All stat failures return cwd-not-found; a successful stat of a non-directory returns cwd-not-directory.",
+        "params": {
+          "$ref": "#/definitions/AgentsValidateSpawnCwdRequest",
+          "description": "Local working directory to validate before spawn."
+        },
+        "result": {
+          "$ref": "#/definitions/AgentsValidateSpawnCwdResult",
+          "description": "Working directory validation outcome. All stat errors produce cwd-not-found."
         },
         "stability": "experimental"
       },
@@ -5753,6 +6061,21 @@
         },
         "result": {
           "type": "null"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
+      "getDiagnostics": {
+        "rpcMethod": "globalState.getDiagnostics",
+        "description": "Reports whether the normalized state contains any keys and identifies a state file that JSONC recovery cannot read. Credential values and excluded fields never cross this boundary. Hosts use this to report a damaged profile or distinguish an existing profile from a fresh installation, even when every stored field is excluded from globalState.load. An absent or empty configDir uses the server's configured home.",
+        "params": {
+          "$ref": "#/definitions/GlobalStateLoadForConfigDirRequest",
+          "description": "Selects the configuration directory whose machine-wide state to read.",
+          "visibility": "internal"
+        },
+        "result": {
+          "$ref": "#/definitions/GlobalStateDiagnosticsResult",
+          "description": "Read-only state health for hosts that report recovery problems or first-launch status."
         },
         "stability": "experimental",
         "visibility": "internal"
@@ -5950,6 +6273,19 @@
       "openBrowser": {
         "rpcMethod": "runtime.openBrowser",
         "description": "Opens an authorization URL using the same browser policy as the runtime's OAuth flows, including BROWSER and COPILOT_DEBUG_BROWSER. Refuses extension callers.",
+        "params": {
+          "$ref": "#/definitions/RuntimeOpenBrowserRequest",
+          "description": "An authorization URL for the host browser."
+        },
+        "result": {
+          "type": "null"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
+      "openPlatformBrowser": {
+        "rpcMethod": "runtime.openPlatformBrowser",
+        "description": "Opens an authorization URL with the platform browser or COPILOT_DEBUG_BROWSER. Requires a trusted in-process CLI host.",
         "params": {
           "$ref": "#/definitions/RuntimeOpenBrowserRequest",
           "description": "An authorization URL for the host browser."
@@ -6447,6 +6783,22 @@
         "stability": "experimental",
         "visibility": "internal"
       },
+      "list": {
+        "rpcMethod": "cloudTasks.list",
+        "description": "Lists remote task metadata for an explicit account, with numbered pagination, optional full-catalog scans and structured HTTP failures. SDK hosts and the CLI use the same credential, experiment-aware endpoint and repository-enrichment pipeline.",
+        "params": {
+          "$ref": "#/definitions/CloudTasksListParams",
+          "description": "Lists Mission Control task metadata under an explicit account, preserving numbered pagination.",
+          "visibility": "internal"
+        },
+        "result": {
+          "$ref": "#/definitions/CloudTasksListResult",
+          "description": "Remote task metadata and pagination, including structured HTTP or partial-archive failures.",
+          "visibility": "internal"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
       "get": {
         "rpcMethod": "cloudTasks.get",
         "description": "Reads one cloud coding-agent task from the Copilot API. This is the task a cloud agent runs on a host's behalf, not a background task inside a session, so it is answered above any session and the `tasks` group does not cover it. Hosts other than the CLI want this: a GitHub App or an SDK consumer that shows the state of a cloud agent run must read the same task record, and resolving it here keeps one credential-resolution, task-URL and circuit-breaker path instead of each host rebuilding them. The result is the HTTP outcome rather than the task itself: a caller must read `ok` and `statusCode` before `payloadJson`, because a 404 is reported as a non-ok result rather than an error, which is what lets a caller tell \"no such task\" apart from \"the API call failed\".",
@@ -6685,6 +7037,17 @@
         "stability": "experimental",
         "visibility": "internal",
         "access": "trusted-cli-host"
+      },
+      "requestShutdown": {
+        "rpcMethod": "acp.requestShutdown",
+        "description": "Stops the original trusted SDK host's ACP listener and sessions without waiting for its telemetry callbacks. Allows a telemetry callback to request shutdown without waiting for itself. The acp.serve request still drains all callbacks.",
+        "params": null,
+        "result": {
+          "type": "null"
+        },
+        "stability": "experimental",
+        "visibility": "internal",
+        "access": "trusted-cli-host"
       }
     },
     "mcpSource": {
@@ -6896,7 +7259,7 @@
       },
       "getPolicy": {
         "rpcMethod": "session.extensions.getPolicy",
-        "description": "Returns the runtime-derived standalone extension admission policy for the session's actual project and managed-settings context. enforcementVersion 1 means this runtime enforces strictPluginOnlyCustomization for executable extensions. Hosts executing independent extension targets must deny standalone targets unless standalone is allowed; plugin_only requires runtime-verified eligible plugin provenance, not a caller-supplied source label or transport bridge. pending is not confirmed absence. Older runtimes return method-not-found and must not be represented as enforcing this restriction. Re-read on managed-settings changes; a snapshot is not a launch authorization token.",
+        "description": "Returns the runtime-derived extension policy for the session's actual project and managed-settings context. managedAllowedSources reports only the effective managed policy; it does not include user enablement, session source selection, plugin activation, discovered entries, or launch approval. A null managedAllowedSources value means policy is unresolved, while omission means the runtime does not support this report. enforcementVersion 1 means this runtime enforces strictPluginOnlyCustomization for executable extensions. Hosts executing independent extension targets must deny standalone targets unless standalone is allowed; plugin_only requires runtime-verified eligible plugin provenance, not a caller-supplied source label or transport bridge. pending is not confirmed absence. Older runtimes return method-not-found and must not be represented as enforcing this restriction. Re-read on managed-settings changes; a snapshot is not a launch authorization token.",
         "params": {
           "type": "object",
           "properties": {
@@ -7838,6 +8201,43 @@
       }
     },
     "model": {
+      "refinePrompt": {
+        "rpcMethod": "session.model.refinePrompt",
+        "description": "Refines draft text with the original session's utility-model policy and renewable credentials. Does not send a conversation turn, run tools, or change history.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            },
+            "text": {
+              "type": "string",
+              "description": "Draft text to refine. The runtime does not add it to conversation history."
+            },
+            "attachId": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Original authenticated local attachment, when the in-process CLI refines an attached draft."
+            }
+          },
+          "required": [
+            "sessionId",
+            "text"
+          ],
+          "additionalProperties": false,
+          "description": "Input for utility-model prompt refinement without a conversation turn.",
+          "visibility": "internal",
+          "stability": "experimental"
+        },
+        "result": {
+          "$ref": "#/definitions/UtilityPromptResult",
+          "description": "Utility generation outcome under the session's model and credential policy.",
+          "visibility": "internal"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
       "generateBranchSlug": {
         "rpcMethod": "session.model.generateBranchSlug",
         "description": "Generates a branch slug with the original session's model policy and renewable credentials, including its established derived-name fallback.",
@@ -8331,6 +8731,29 @@
         "result": {
           "$ref": "#/definitions/ModelSetReasoningEffortResult",
           "description": "Update the session's reasoning effort without changing the selected model. Use `switchTo` instead when you also need to change the model. The runtime applies the effort to the next new model request, including tool continuations, without changing retries of an already-started request."
+        },
+        "stability": "experimental"
+      },
+      "getSelectionPolicy": {
+        "rpcMethod": "session.model.getSelectionPolicy",
+        "description": "Reads pricing, enablement, entitled reasoning policy, and selectable context tiers from the session's cached and registered model catalog. IDE and protocol hosts use this to render model selectors without duplicating runtime policy. This read never resolves credentials or fetches a catalog. Call session.model.list first; ready remains false until a cached or registered model catalog is available.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "additionalProperties": false,
+          "description": "Identifies the target session."
+        },
+        "result": {
+          "$ref": "#/definitions/ModelSelectionPolicy",
+          "description": "Policy from cached and registered models without a network request."
         },
         "stability": "experimental"
       },
@@ -10968,6 +11391,39 @@
         "stability": "experimental",
         "visibility": "internal"
       },
+      "waitForStart": {
+        "rpcMethod": "session.remote.waitForStart",
+        "description": "Waits for an attached cloud task to publish session.start. SDK hosts and ACP clients can distinguish an attached poller from a ready remote host. The caller retains timeout cleanup ownership.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            },
+            "timeoutMs": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Maximum wait in milliseconds; omission uses the cloud startup default."
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "additionalProperties": false,
+          "description": "Waits for the attached cloud task to publish session.start. Does not create a task or shut down the retained session.",
+          "title": "RemoteWaitForStartRequest",
+          "visibility": "internal",
+          "stability": "experimental"
+        },
+        "result": {
+          "$ref": "#/definitions/RemoteWaitForStartResult",
+          "description": "Reports cloud host readiness and the existing startup error when the host did not start. The caller retains cleanup ownership.",
+          "visibility": "internal"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
       "enable": {
         "rpcMethod": "session.remote.enable",
         "description": "Enables remote session export or steering.",
@@ -11518,6 +11974,11 @@
             "type": "string",
             "description": "Target session identifier"
           },
+          "maxToolTurns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Overrides the maximum logical model turns for this request. Zero permits no model turns; needing another turn after the limit is an error. Not supported for immediate steering."
+          },
           "prompt": {
             "type": "string",
             "description": "The user message text"
@@ -11604,7 +12065,26 @@
         "additionalProperties": false,
         "description": "Parameters for sending a user message to the session",
         "title": "SendRequest",
-        "stability": "experimental"
+        "stability": "experimental",
+        "x-legacy-parameters": [
+          "prompt",
+          "displayPrompt",
+          "attachments",
+          "mode",
+          "prepend",
+          "billable",
+          "requiredTool",
+          "source",
+          "agentAuthored",
+          "agentMode",
+          "requestHeaders",
+          "responseFormat",
+          "traceparent",
+          "tracestate",
+          "clientTurnId",
+          "sendAdmissionId",
+          "wait"
+        ]
       },
       "result": {
         "$ref": "#/definitions/SendResult",
@@ -11622,6 +12102,11 @@
             "type": "string",
             "description": "Target session identifier"
           },
+          "maxToolTurns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Overrides the maximum logical model turns for this request. Zero permits no model turns; needing another turn after the limit is an error. Not supported for immediate steering."
+          },
           "prompt": {
             "type": "string",
             "description": "The user message text"
@@ -11708,7 +12193,26 @@
         "additionalProperties": false,
         "description": "Parameters for sending a user message to the session",
         "title": "SendRequest",
-        "stability": "experimental"
+        "stability": "experimental",
+        "x-legacy-parameters": [
+          "prompt",
+          "displayPrompt",
+          "attachments",
+          "mode",
+          "prepend",
+          "billable",
+          "requiredTool",
+          "source",
+          "agentAuthored",
+          "agentMode",
+          "requestHeaders",
+          "responseFormat",
+          "traceparent",
+          "tracestate",
+          "clientTurnId",
+          "sendAdmissionId",
+          "wait"
+        ]
       },
       "result": {
         "$ref": "#/definitions/SendAndWaitResult",
@@ -11726,6 +12230,11 @@
           "sessionId": {
             "type": "string",
             "description": "Target session identifier"
+          },
+          "maxToolTurns": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Overrides the maximum logical model turns for the entire batch, including an empty batch. Zero permits no model turns. Not supported for immediate steering."
           },
           "messages": {
             "type": "array",
@@ -11782,7 +12291,19 @@
         "additionalProperties": false,
         "description": "Parameters for sending zero or more user messages to the session in a single turn. Remote-backed (Mission Control) sessions do not support this method and will return an error.",
         "title": "SendMessagesRequest",
-        "stability": "experimental"
+        "stability": "experimental",
+        "x-legacy-parameters": [
+          "messages",
+          "mode",
+          "prepend",
+          "agentMode",
+          "requestHeaders",
+          "responseFormat",
+          "traceparent",
+          "tracestate",
+          "clientTurnId",
+          "wait"
+        ]
       },
       "result": {
         "$ref": "#/definitions/SendMessagesResult",
@@ -12572,7 +13093,7 @@
     "accounts": {
       "list": {
         "rpcMethod": "session.accounts.list",
-        "description": "Lists signed-in accounts, including derived accounts. The active entry identifies the session's selected account.",
+        "description": "Lists known accounts, including saved identities and derived accounts even when automatic authentication is disabled. Listing does not select or sign in an account. The active entry identifies the session's selected account.",
         "params": {
           "anyOf": [
             {
@@ -12604,7 +13125,7 @@
         },
         "result": {
           "$ref": "#/definitions/AccountsList",
-          "description": "Signed-in accounts; empty when no accounts are available."
+          "description": "Known accounts, including saved accounts when automatic authentication is disabled; empty when no accounts are known."
         },
         "stability": "experimental"
       },
@@ -12656,7 +13177,7 @@
       },
       "switchActive": {
         "rpcMethod": "session.accounts.switchActive",
-        "description": "Switches the session's selected authentication to an available account.",
+        "description": "Switches to an available account by accountId. The runtime selects its credentials.",
         "params": {
           "type": "object",
           "properties": {
@@ -12664,14 +13185,14 @@
               "type": "string",
               "description": "Target session identifier"
             },
-            "selectionId": {
+            "accountId": {
               "type": "string",
-              "description": "Opaque selection id of the account to make active."
+              "description": "Account id returned by accounts.list. The runtime selects the account's credentials."
             }
           },
           "required": [
             "sessionId",
-            "selectionId"
+            "accountId"
           ],
           "additionalProperties": false,
           "description": "Select a signed-in account for this session.",
@@ -12685,7 +13206,7 @@
       },
       "logout": {
         "rpcMethod": "session.accounts.logout",
-        "description": "Logs out the specified account, or the active account when selectionId is omitted.",
+        "description": "Logs out the specified account, or the active account when accountId is omitted. Removes runtime-owned credentials without deleting externally owned credentials.",
         "params": {
           "type": "object",
           "properties": {
@@ -12695,11 +13216,7 @@
             },
             "accountId": {
               "type": "string",
-              "description": "Stable account id of the account to log out. Use this for canonical account entries that are not switchable."
-            },
-            "selectionId": {
-              "type": "string",
-              "description": "Opaque selection id of the account to log out; absent logs out the active account."
+              "description": "Account id returned by accounts.list, including accounts that are not switchable. When omitted, logs out the active account. Removes runtime-owned credentials; externally owned credentials are not deleted."
             }
           },
           "required": [
@@ -12757,36 +13274,6 @@
         "stability": "experimental"
       },
       "login": {
-        "list": {
-          "rpcMethod": "session.accounts.login.list",
-          "description": "Lists cached base identities reusable by a login provider, with the active identity first. Pass an accountId to login.begin to reuse an identity.",
-          "params": {
-            "type": "object",
-            "properties": {
-              "sessionId": {
-                "type": "string",
-                "description": "Target session identifier"
-              },
-              "provider": {
-                "$ref": "#/definitions/LoginProviderKind",
-                "description": "Login provider whose reusable base identities should be listed."
-              }
-            },
-            "required": [
-              "sessionId",
-              "provider"
-            ],
-            "additionalProperties": false,
-            "description": "The provider whose cached base identities should be listed.",
-            "title": "AuthLoginListRequest",
-            "stability": "experimental"
-          },
-          "result": {
-            "$ref": "#/definitions/AuthLoginIdentityList",
-            "description": "Cached base identities reusable by the selected login provider, active first."
-          },
-          "stability": "experimental"
-        },
         "begin": {
           "rpcMethod": "session.accounts.login.begin",
           "description": "Begin an interactive login flow for a provider kind, optionally selecting how to authorize (`method`: `web` by default, or `device-code`), and return its opaque flow id and first step.",
@@ -12811,7 +13298,7 @@
               },
               "accountId": {
                 "type": "string",
-                "description": "Opaque cached base identity id returned by accounts.login.list. Valid only with default mode; consumers must not parse it."
+                "description": "Opaque accountId of a saved base identity returned by accounts.list. Valid only with default mode; consumers must not parse it."
               }
             },
             "required": [
@@ -15832,6 +16319,29 @@
         },
         "stability": "experimental"
       },
+      "getDefinitions": {
+        "rpcMethod": "session.skills.getDefinitions",
+        "description": "Returns complete local skill definitions and load diagnostics from the session's canonical inventory. Ensures the inventory is loaded without a separate discovery or managed-policy ingestion. Provider-backed skills are not local definitions.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "additionalProperties": false,
+          "description": "Identifies the target session."
+        },
+        "result": {
+          "$ref": "#/definitions/LocalSkillDefinitionList",
+          "description": "Local definitions and diagnostics from an admitted runtime session."
+        },
+        "stability": "experimental"
+      },
       "getInvoked": {
         "rpcMethod": "session.skills.getInvoked",
         "description": "Returns the skills that have been invoked during this session.",
@@ -15916,6 +16426,29 @@
       "reload": {
         "rpcMethod": "session.skills.reload",
         "description": "Reloads skill definitions for the session.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "additionalProperties": false,
+          "description": "Identifies the target session."
+        },
+        "result": {
+          "$ref": "#/definitions/SkillsLoadDiagnostics",
+          "description": "Diagnostics from reloading skill definitions, with warnings and errors as separate lists."
+        },
+        "stability": "experimental"
+      },
+      "getDiagnostics": {
+        "rpcMethod": "session.skills.getDiagnostics",
+        "description": "Returns diagnostics from the session's most recent skill load without reloading definitions or waiting for MCP discovery.",
         "params": {
           "type": "object",
           "properties": {
@@ -16053,6 +16586,40 @@
           "stability": "experimental",
           "visibility": "internal"
         }
+      }
+    },
+    "skillsSource": {
+      "getDiagnostics": {
+        "rpcMethod": "session.skillsSource.getDiagnostics",
+        "description": "Reads skill diagnostics from the original authenticated local attachment without reloading definitions.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            },
+            "attachId": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Identity of the active local attachment to the owning session."
+            }
+          },
+          "required": [
+            "sessionId",
+            "attachId"
+          ],
+          "additionalProperties": false,
+          "description": "Reads skill diagnostics through the original authenticated local attachment.",
+          "stability": "experimental"
+        },
+        "result": {
+          "$ref": "#/definitions/SkillsLoadDiagnostics",
+          "description": "Diagnostics from reloading skill definitions, with warnings and errors as separate lists."
+        },
+        "stability": "experimental",
+        "visibility": "internal",
+        "access": "trusted-cli-host"
       }
     },
     "diagnostics": {
@@ -19168,6 +19735,35 @@
           "additionalProperties": false,
           "description": "Notification payload describing the permission prompt that the client just rendered.",
           "title": "PermissionPromptShownNotification",
+          "stability": "experimental"
+        },
+        "result": {
+          "$ref": "#/definitions/PermissionsNotifyPromptShownResult",
+          "description": "Indicates whether the operation succeeded."
+        },
+        "stability": "experimental"
+      },
+      "notifyPendingPromptShown": {
+        "rpcMethod": "session.permissions.notifyPendingPromptShown",
+        "description": "Reports that a client rendered a pending permission prompt. Fires the notification hook with the runtime-captured message and original owner. Returns false if the request no longer exists.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            },
+            "requestId": {
+              "type": "string",
+              "description": "The pending permission request. The runtime uses its captured message and original notification owner."
+            }
+          },
+          "required": [
+            "sessionId",
+            "requestId"
+          ],
+          "additionalProperties": false,
+          "description": "A rendered prompt for one runtime-owned permission request.",
           "stability": "experimental"
         },
         "result": {
@@ -23622,6 +24218,75 @@
         "stability": "experimental"
       }
     },
+    "runtimeHost": {
+      "foregroundSessionChange": {
+        "rpcMethod": "runtimeHost.foregroundSessionChange",
+        "description": "Asks the runtime controller to select a session in its user interface, or to clear selection when sessionId is null. The controller uses normal SDK creation or resume for inactive sessions before accepting. A successful response does not create a session or grant ownership; the runtime verifies the active session before publishing the foreground change. Selection returns a busy error while a conflicting SDK lifecycle operation owns the target. If final admission rejects an accepted selection, the runtime asks the same live controller to restore its canonical selection, even if the original registration or requester has retired.",
+        "params": {
+          "$ref": "#/definitions/HostForegroundSessionRequest",
+          "description": "A request to select a session in the controller's user interface."
+        },
+        "result": {
+          "$ref": "#/definitions/HostForegroundSessionResult",
+          "description": "The controller's decision on a foreground-session request."
+        },
+        "stability": "experimental"
+      },
+      "agentRegistryPrepareSpawn": {
+        "rpcMethod": "runtimeHost.agentRegistryPrepareSpawn",
+        "description": "Asks the original runtime controller to validate launch inputs asynchronously without launching a child or retaining request resources. A prepared result does not authorize launch. After validation, the runtime revalidates the current registration, controller and permission policy before admitting the launch-only callback with exactly the same payload and requestId.",
+        "params": {
+          "$ref": "#/definitions/HostAgentRegistrySpawnRequest",
+          "description": "A controller-local launch request shared unchanged by preparation and commit, not an SDK session creation callback.\nPreparation must not launch a child or retain request resources.\nThe launch callback must not await validation or controller queries before launch. It may await registry readiness afterward."
+        },
+        "result": {
+          "$ref": "#/definitions/HostAgentRegistryPrepareSpawnResult",
+          "description": "Pure preparation outcome before the runtime admits a launch commit."
+        },
+        "stability": "experimental"
+      },
+      "agentRegistrySpawn": {
+        "rpcMethod": "runtimeHost.agentRegistrySpawn",
+        "description": "Commits an admitted controller-local child launch with exactly the payload and requestId from runtimeHost.agentRegistryPrepareSpawn. The host launches before any asynchronous validation or controller query, then may await registry readiness and return the existing agentRegistry.spawn result. Admission is not retroactively revoked by later policy changes. This is not a session factory; the caller attaches and sends any initial prompt separately.",
+        "params": {
+          "$ref": "#/definitions/HostAgentRegistrySpawnRequest",
+          "description": "A controller-local launch request shared unchanged by preparation and commit, not an SDK session creation callback.\nPreparation must not launch a child or retain request resources.\nThe launch callback must not await validation or controller queries before launch. It may await registry readiness afterward."
+        },
+        "result": {
+          "$ref": "#/definitions/AgentRegistrySpawnResult",
+          "description": "Outcome of an agentRegistry.spawn call."
+        },
+        "stability": "experimental"
+      }
+    },
+    "sessionHandoff": {
+      "progress": {
+        "rpcMethod": "sessionHandoff.progress",
+        "description": "Reports a runtime-owned handoff step to its requesting connection. The callbackId comes from sessions.open. Progress delivery does not control the operation.",
+        "params": {
+          "$ref": "#/definitions/SessionHandoffProgressNotification",
+          "description": "Progress for one remote handoff requested through `sessions.open`."
+        },
+        "result": {
+          "type": "null"
+        },
+        "notification": true,
+        "stability": "experimental"
+      },
+      "confirm": {
+        "rpcMethod": "sessionHandoff.confirm",
+        "description": "Asks the handoff requester to confirm a repository mismatch before Git or session mutation. Missing, invalid, failed, or declined confirmation refuses the handoff.",
+        "params": {
+          "$ref": "#/definitions/SessionHandoffConfirmationRequest",
+          "description": "Requests confirmation before a handoff uses a different local repository."
+        },
+        "result": {
+          "$ref": "#/definitions/SessionHandoffConfirmationResponse",
+          "description": "A decision for the handoff's repository mismatch."
+        },
+        "stability": "experimental"
+      }
+    },
     "acp": {
       "telemetry": {
         "rpcMethod": "acp.telemetry",
@@ -23713,8 +24378,7 @@
       "properties": {
         "accountId": {
           "type": "string",
-          "default": "",
-          "description": "Stable opaque account id used for forest lineage and account management."
+          "description": "Stable opaque account id used for selection, logout, and forest lineage. Credential sources for the same identified account share one account entry."
         },
         "host": {
           "type": "string",
@@ -23734,6 +24398,10 @@
           "$ref": "#/definitions/AccountKind",
           "description": "The provider kind of this account."
         },
+        "supportsInference": {
+          "type": "boolean",
+          "description": "Whether this is an inference account, independently of its current health or selectability. False for base sign-in identities."
+        },
         "authSource": {
           "type": "string",
           "description": "Human-readable credential source used to authenticate this account, such as `gh` or `GITHUB_TOKEN`."
@@ -23745,10 +24413,6 @@
         "active": {
           "type": "boolean",
           "description": "Whether this is the active account."
-        },
-        "selectionId": {
-          "type": "string",
-          "description": "Opaque selection id accepted by switchActive. Absent when switching is not currently valid."
         },
         "switchable": {
           "type": "boolean",
@@ -23767,13 +24431,15 @@
         }
       },
       "required": [
+        "accountId",
         "host",
         "login",
         "kind",
+        "supportsInference",
         "active"
       ],
       "additionalProperties": false,
-      "description": "One canonical signed-in account entry shared by account-list and account-switch surfaces.",
+      "description": "One known account, including saved identities and accounts that are not currently authenticated or selectable.",
       "title": "Account",
       "stability": "experimental"
     },
@@ -24113,7 +24779,7 @@
       "x-enumDescriptions": {
         "available": "The account is available and may be switchable.",
         "unavailable": "The account is intentionally unavailable, for example because access is disabled or the platform is unsupported.",
-        "warning": "Availability is unknown because a transient or retryable check failed.",
+        "warning": "Availability has not been checked, or a transient or retryable check failed.",
         "error": "Authentication or saved credentials require user action."
       },
       "stability": "experimental"
@@ -24695,7 +25361,7 @@
           "anyOf": [
             {
               "$ref": "#/definitions/Account",
-              "description": "One canonical signed-in account entry shared by account-list and account-switch surfaces."
+              "description": "One known account, including saved identities and accounts that are not currently authenticated or selectable."
             },
             {
               "type": "null"
@@ -24706,10 +25372,6 @@
         "authInfo": {
           "$ref": "#/definitions/AuthIdentity",
           "description": "Credential-free identity metadata for the active account, including resolved Copilot user information when available."
-        },
-        "authSelectionId": {
-          "type": "string",
-          "description": "Opaque credential selection id for the active authentication. This remains available when the canonical account is not currently switchable."
         }
       },
       "required": [
@@ -24724,9 +25386,9 @@
       "type": "array",
       "items": {
         "$ref": "#/definitions/Account",
-        "description": "One canonical signed-in account entry shared by account-list and account-switch surfaces."
+        "description": "One known account, including saved identities and accounts that are not currently authenticated or selectable."
       },
-      "description": "Signed-in accounts; empty when no accounts are available.",
+      "description": "Known accounts, including saved accounts when automatic authentication is disabled; empty when no accounts are known.",
       "title": "AccountsList",
       "stability": "experimental"
     },
@@ -24748,11 +25410,7 @@
       "properties": {
         "accountId": {
           "type": "string",
-          "description": "Stable account id of the account to log out. Use this for canonical account entries that are not switchable."
-        },
-        "selectionId": {
-          "type": "string",
-          "description": "Opaque selection id of the account to log out; absent logs out the active account."
+          "description": "Account id returned by accounts.list, including accounts that are not switchable. When omitted, logs out the active account. Removes runtime-owned credentials; externally owned credentials are not deleted."
         }
       },
       "additionalProperties": false,
@@ -24790,13 +25448,13 @@
     "AccountsSwitchActiveRequest": {
       "type": "object",
       "properties": {
-        "selectionId": {
+        "accountId": {
           "type": "string",
-          "description": "Opaque selection id of the account to make active."
+          "description": "Account id returned by accounts.list. The runtime selects the account's credentials."
         }
       },
       "required": [
-        "selectionId"
+        "accountId"
       ],
       "additionalProperties": false,
       "description": "Select a signed-in account for this session.",
@@ -26346,6 +27004,95 @@
       ],
       "additionalProperties": false,
       "description": "Whether the name produces a nonempty filename."
+    },
+    "AgentsValidateSpawnAgentNameRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Requested agent name or identifier."
+        },
+        "customAgents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SpawnValidatableAgent",
+            "description": "Identifiers of a custom agent available to the caller."
+          },
+          "description": "Custom agents already loaded by the caller."
+        },
+        "builtinNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Builtin names available in the caller's context."
+        }
+      },
+      "required": [
+        "name",
+        "customAgents",
+        "builtinNames"
+      ],
+      "additionalProperties": false,
+      "description": "Caller-visible agent identifiers for spawn validation. This operation does not load agents."
+    },
+    "AgentsValidateSpawnAgentNameResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Whether the name matches an available identifier."
+        },
+        "reason": {
+          "$ref": "#/definitions/SpawnAgentNameValidationReason",
+          "description": "Rejection category, absent on success."
+        },
+        "message": {
+          "type": "string",
+          "description": "Display message, absent on success."
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false,
+      "description": "Agent-name validation outcome. A rejection includes its reason and display message."
+    },
+    "AgentsValidateSpawnCwdRequest": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "Path to stat on the runtime host."
+        }
+      },
+      "required": [
+        "cwd"
+      ],
+      "additionalProperties": false,
+      "description": "Local working directory to validate before spawn."
+    },
+    "AgentsValidateSpawnCwdResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Whether the path exists and is a directory."
+        },
+        "reason": {
+          "$ref": "#/definitions/SpawnCwdValidationReason",
+          "description": "Rejection category, absent on success."
+        },
+        "message": {
+          "type": "string",
+          "description": "Display message, absent on success."
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "additionalProperties": false,
+      "description": "Working directory validation outcome. All stat errors produce cwd-not-found."
     },
     "AgentToolCategory": {
       "type": "object",
@@ -28300,7 +29047,7 @@
     "AuthLoginAccount": {
       "type": "object",
       "properties": {
-        "selectionId": {
+        "accountId": {
           "type": "string",
           "description": "Opaque identifier supplied to the next login step to select this account."
         },
@@ -28318,7 +29065,7 @@
         }
       },
       "required": [
-        "selectionId",
+        "accountId",
         "host",
         "login",
         "kind"
@@ -28365,7 +29112,7 @@
         },
         "accountId": {
           "type": "string",
-          "description": "Opaque cached base identity id returned by accounts.login.list. Valid only with default mode; consumers must not parse it."
+          "description": "Opaque accountId of a saved base identity returned by accounts.list. Valid only with default mode; consumers must not parse it."
         }
       },
       "required": [
@@ -28411,58 +29158,6 @@
       "additionalProperties": false,
       "description": "Cancel an in-flight login flow.",
       "title": "AuthLoginCancelRequest",
-      "stability": "experimental"
-    },
-    "AuthLoginIdentity": {
-      "type": "object",
-      "properties": {
-        "accountId": {
-          "type": "string",
-          "description": "Opaque provider-owned identity id. Pass it back to accounts.login.begin; consumers must not parse it."
-        },
-        "label": {
-          "type": "string",
-          "description": "Human-readable sign-in label owned by the runtime."
-        },
-        "active": {
-          "type": "boolean",
-          "description": "Whether this base identity owns the session's active derived account."
-        }
-      },
-      "required": [
-        "accountId",
-        "label",
-        "active"
-      ],
-      "additionalProperties": false,
-      "description": "A cached base identity a provider can reuse for login without asking the user to choose an account again.",
-      "title": "AuthLoginIdentity",
-      "stability": "experimental"
-    },
-    "AuthLoginIdentityList": {
-      "type": "array",
-      "items": {
-        "$ref": "#/definitions/AuthLoginIdentity",
-        "description": "A cached base identity a provider can reuse for login without asking the user to choose an account again."
-      },
-      "description": "Cached base identities reusable by the selected login provider, active first.",
-      "title": "AuthLoginIdentityList",
-      "stability": "experimental"
-    },
-    "AuthLoginListRequest": {
-      "type": "object",
-      "properties": {
-        "provider": {
-          "$ref": "#/definitions/LoginProviderKind",
-          "description": "Login provider whose reusable base identities should be listed."
-        }
-      },
-      "required": [
-        "provider"
-      ],
-      "additionalProperties": false,
-      "description": "The provider whose cached base identities should be listed.",
-      "title": "AuthLoginListRequest",
       "stability": "experimental"
     },
     "AuthLoginMethod": {
@@ -28540,7 +29235,7 @@
       "x-enumDescriptions": {
         "completed": "The credential was persisted and the selected account is signed in.",
         "needs-plaintext-consent": "Persistence needs explicit consent to store the token in plaintext.",
-        "needs-account-selection": "Credentials are saved; select an account using a returned selectionId as advance input to complete sign-in.",
+        "needs-account-selection": "Credentials are saved; select an account using a returned accountId as advance input to complete sign-in.",
         "declined": "The user declined plaintext persistence."
       },
       "stability": "experimental"
@@ -34912,6 +35607,130 @@
       "visibility": "internal",
       "stability": "experimental"
     },
+    "CloudTasksListParams": {
+      "type": "object",
+      "properties": {
+        "authInfo": {
+          "description": "Account whose remote tasks are listed.",
+          "x-opaque-json": true
+        },
+        "authContextId": {
+          "type": "string",
+          "description": "Retained credential context for the account, when supplied by the host."
+        },
+        "integrationId": {
+          "type": "string",
+          "description": "Embedding client attribution sent to Mission Control."
+        },
+        "includeArchived": {
+          "type": "boolean",
+          "description": "Include archived tasks as well as active tasks."
+        },
+        "limit": {
+          "type": "number",
+          "description": "Maximum tasks requested per service page."
+        },
+        "allPages": {
+          "type": "boolean",
+          "description": "Fetch all numbered pages instead of only the first page."
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Positive numbered page to fetch; cannot be combined with allPages."
+        },
+        "maxRecords": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum raw records to read before filtering and deduplication."
+        },
+        "taskCatalog": {
+          "type": "boolean",
+          "description": "Preserve all tasks instead of only resumable remote sessions."
+        },
+        "debugGithubApiUrl": {
+          "type": "string",
+          "description": "GitHub repository-enrichment endpoint override."
+        },
+        "timeoutMs": {
+          "type": "number",
+          "description": "Overall listing deadline in milliseconds."
+        }
+      },
+      "required": [
+        "authInfo",
+        "integrationId",
+        "includeArchived",
+        "limit",
+        "allPages",
+        "taskCatalog",
+        "timeoutMs"
+      ],
+      "additionalProperties": false,
+      "description": "Lists Mission Control task metadata under an explicit account, preserving numbered pagination.",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "CloudTasksListResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean",
+          "description": "Whether the active task listing succeeded."
+        },
+        "hasMore": {
+          "type": "boolean",
+          "description": "Whether raw task pages indicate more records may remain."
+        },
+        "recordCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Raw task records read before filtering and deduplication."
+        },
+        "retryAfterMs": {
+          "type": "number",
+          "description": "Server-requested cooldown in milliseconds."
+        },
+        "sessionsJson": {
+          "type": "string",
+          "description": "JSON array of remote session metadata on success."
+        },
+        "archivedFailure": {
+          "type": "string",
+          "description": "Archived-task failure accompanying a successful active listing."
+        },
+        "timedOut": {
+          "type": "boolean",
+          "description": "Whether the overall listing deadline expired."
+        },
+        "statusCode": {
+          "type": "integer",
+          "description": "HTTP status for a failed listing."
+        },
+        "errorMessage": {
+          "type": "string",
+          "description": "Explanation of a failed listing."
+        },
+        "errorKind": {
+          "type": "string",
+          "description": "Service failure classification."
+        },
+        "errorPayloadJson": {
+          "type": "string",
+          "description": "Original service error payload serialized as JSON."
+        }
+      },
+      "required": [
+        "ok",
+        "hasMore",
+        "recordCount",
+        "timedOut"
+      ],
+      "additionalProperties": false,
+      "description": "Remote task metadata and pagination, including structured HTTP or partial-archive failures.",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
     "CloudTasksResolveTaskIdParams": {
       "type": "object",
       "properties": {
@@ -36342,6 +37161,15 @@
     "ConnectRequest": {
       "type": "object",
       "properties": {
+        "githubClientId": {
+          "type": "string",
+          "description": "GitHub.com OAuth application client ID for runtime-managed sign-in and Entra token exchange."
+        },
+        "githubClientSecret": {
+          "type": "string",
+          "description": "Matching OAuth application secret for browser sign-in. Not required for Entra token exchange or device sign-in. Omit both fields to use the built-in CLI registration.",
+          "x-secret": true
+        },
         "entra": {
           "$ref": "#/definitions/EntraAuthConfig",
           "description": "Entra application used by this client's authentication flows. Required to enable built-in Microsoft Entra sign-in and token renewal; other authentication methods remain available.",
@@ -36394,6 +37222,10 @@
         "version": {
           "type": "string",
           "description": "Server package version"
+        },
+        "runtimeHostConfiguration": {
+          "type": "boolean",
+          "description": "Reports support for typed SDK host configuration in the existing startup arguments.\nSDKs that supply host configuration must reject an absent or false acknowledgement."
         },
         "entraTokenProvider": {
           "type": "boolean",
@@ -39401,17 +40233,26 @@
             "accountId": {
               "type": "string",
               "minLength": 1,
+              "maxLength": 480,
               "pattern": "\\S",
-              "description": "Stable nonblank opaque account ID owned by the host."
+              "description": "Stable, account-specific opaque host ID, preserved exactly as the suffix of entra:<accountId> and echoed on later requests. Must remain stable across renewal, reauthentication, reconnect and restart. Nonblank, without control characters, and at most 480 UTF-8 bytes; hosts may namespace their IDs."
             },
             "username": {
               "type": "string",
-              "description": "Optional display name; not an account identifier or credential."
+              "description": "Optional human-readable account label. Never used as account identity."
+            },
+            "tenantId": {
+              "type": "string",
+              "minLength": 1,
+              "pattern": "\\S",
+              "description": "Required Entra tenant ID, stored as non-secret parent-account metadata for service routing. Microsoft internal tenants use MSIT Loki; other tenants use production. Does not affect account identity.",
+              "x-copilot-sdk-append-last": true
             }
           },
           "required": [
             "kind",
-            "accountId"
+            "accountId",
+            "tenantId"
           ],
           "additionalProperties": false,
           "stability": "experimental"
@@ -40088,6 +40929,21 @@
     "ExtensionManagedPolicy": {
       "type": "object",
       "properties": {
+        "managedAllowedSources": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/definitions/ManagedExtensionSource",
+                "description": "Extension source category permitted by managed policy."
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Source categories permitted by the effective managed extension policy. This report does not include user enablement, session source selection, plugin activation, discovered entries, or launch approval. Null means managed policy is unresolved. Omission means the runtime does not support this report."
+        },
         "standalone": {
           "$ref": "#/definitions/StandaloneExtensionAdmission",
           "description": "Whether standalone extensions are allowed, prohibited by plugin-only policy, or pending unresolved managed policy."
@@ -42230,6 +43086,26 @@
       "additionalProperties": false,
       "description": "Folder path to add to trusted folders.",
       "title": "FolderTrustAddParams",
+      "stability": "experimental"
+    },
+    "FolderTrustAddTrustedParams": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Local folder to trust. The runtime applies its existing canonicalization and Git-root rules."
+        },
+        "configDir": {
+          "type": "string",
+          "description": "Configuration directory override. When absent, use COPILOT_HOME or the OS home, not a session or server root."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false,
+      "description": "Local folder and configuration root for persistent trust.",
+      "title": "FolderTrustAddTrustedParams",
       "stability": "experimental"
     },
     "FolderTrustCheckParams": {
@@ -45693,6 +46569,26 @@
       "description": "Checkout changes to summarize.",
       "title": "GitWorktreeSummaryRequest"
     },
+    "GlobalStateDiagnosticsResult": {
+      "type": "object",
+      "properties": {
+        "hasState": {
+          "type": "boolean",
+          "description": "Whether the normalized state contains any keys, including keys excluded from SDK reads."
+        },
+        "unreadablePath": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "State file that JSONC recovery cannot read as an object; absent for missing or readable files."
+        }
+      },
+      "required": [
+        "hasState"
+      ],
+      "description": "Read-only state health for hosts that report recovery problems or first-launch status."
+    },
     "GlobalStateLoadForConfigDirRequest": {
       "type": "object",
       "properties": {
@@ -46955,6 +47851,108 @@
         "notification": "Runs when the agent emits a notification."
       }
     },
+    "HostAcpTransportOptions": {
+      "type": "object",
+      "properties": {
+        "tempDirectory": {
+          "type": "string",
+          "description": "Directory for materialized ACP prompt attachments."
+        },
+        "agentVersion": {
+          "type": "string",
+          "description": "Agent version announced during ACP initialization."
+        },
+        "loginCommand": {
+          "type": "string",
+          "description": "Program advertised for interactive authentication."
+        },
+        "loginArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Arguments advertised for interactive authentication."
+        },
+        "sessionDefaults": {
+          "type": "object",
+          "additionalProperties": {
+            "x-opaque-json": true
+          },
+          "description": "Host-resolved session defaults, with the same authority as ACP launcher options."
+        }
+      },
+      "required": [
+        "tempDirectory",
+        "agentVersion",
+        "loginCommand",
+        "loginArgs"
+      ],
+      "additionalProperties": false,
+      "description": "ACP host inputs. These values belong to the embedding application, not an incoming ACP client.",
+      "stability": "experimental"
+    },
+    "HostAgentRegistryPrepareSpawnResult": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/HostAgentRegistrySpawnPrepared",
+          "description": "Successful validation without a child launch or retained request resources."
+        },
+        {
+          "$ref": "#/definitions/AgentRegistrySpawnValidationError",
+          "description": "Synchronous pre-validation rejected the spawn request."
+        }
+      ],
+      "description": "Pure preparation outcome before the runtime admits a launch commit.",
+      "title": "HostAgentRegistryPrepareSpawnResult",
+      "stability": "experimental"
+    },
+    "HostAgentRegistrySpawnPrepared": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "prepared",
+          "description": "Discriminator for successful pure validation, not launch authorization."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "Successful validation without a child launch or retained request resources.",
+      "title": "HostAgentRegistrySpawnPrepared",
+      "stability": "experimental"
+    },
+    "HostAgentRegistrySpawnRequest": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Runtime-issued identity shared by preparation and the launch commit for these exact inputs."
+        },
+        "request": {
+          "$ref": "#/definitions/AgentRegistrySpawnRequest",
+          "description": "Original launch inputs. Preparation validates them without launch effects or retained request resources."
+        },
+        "controllerSessionId": {
+          "type": "string",
+          "description": "Controller session whose runtime permission policy governs launch admission after preparation."
+        },
+        "caller": {
+          "$ref": "#/definitions/HostCallbackCaller",
+          "description": "Runtime-derived identity of the requesting connection."
+        }
+      },
+      "required": [
+        "requestId",
+        "request",
+        "controllerSessionId",
+        "caller"
+      ],
+      "additionalProperties": false,
+      "description": "A controller-local launch request shared unchanged by preparation and commit, not an SDK session creation callback.\nPreparation must not launch a child or retain request resources.\nThe launch callback must not await validation or controller queries before launch. It may await registry readiness afterward.",
+      "stability": "experimental"
+    },
     "HostAuthenticateRequest": {
       "type": "object",
       "properties": {
@@ -47082,6 +48080,47 @@
       ],
       "additionalProperties": false,
       "description": "A validated credential with a required, future RFC3339 expiration.",
+      "stability": "experimental"
+    },
+    "HostCallbackCaller": {
+      "type": "object",
+      "properties": {
+        "connectionId": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Connection identifier assigned by this runtime, not supplied by the request."
+        },
+        "isExtension": {
+          "type": "boolean",
+          "description": "Whether this runtime admitted the caller as an extension."
+        }
+      },
+      "required": [
+        "connectionId",
+        "isExtension"
+      ],
+      "additionalProperties": false,
+      "description": "Runtime-derived identity of the connection that requested a host interaction.",
+      "stability": "experimental"
+    },
+    "HostCallbacksRegisterRequest": {
+      "type": "object",
+      "properties": {
+        "foregroundSessionChange": {
+          "type": "boolean",
+          "description": "Ask this connection to select the session displayed by its user interface. Defaults to false."
+        },
+        "agentRegistrySpawn": {
+          "type": "boolean",
+          "description": "Enable controller-local preparation and launch callbacks. The host's SESSIONS_SIDEBAR_TAB flag must also be enabled."
+        },
+        "controllerSessionId": {
+          "type": "string",
+          "description": "Local session owned by this connection whose permission policy governs spawn. Required when spawn is enabled."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Callbacks supplied by the original SDK-owned runtime controller.",
       "stability": "experimental"
     },
     "HostCancelAuthenticationRequest": {
@@ -47290,6 +48329,23 @@
       "description": "Stops a connection-owned listener and joins its teardown.",
       "stability": "experimental"
     },
+    "HostEditorAttributionRequest": {
+      "type": "object",
+      "properties": {
+        "editorName": {
+          "type": "string",
+          "description": "Editor name from negotiated protocol metadata. Omission clears attribution."
+        },
+        "editorVersion": {
+          "type": "string",
+          "description": "Editor version from negotiated protocol metadata."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Editor identity for the trusted host's process-wide usage attribution.",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
     "HostEmptyResult": {
       "type": "object",
       "properties": {},
@@ -47390,6 +48446,48 @@
         "ownerDisconnected": "The owning SDK connection disconnected.",
         "runtimeShutdown": "The runtime is shutting down."
       },
+      "stability": "experimental"
+    },
+    "HostForegroundSessionRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Requested session, or null to clear a rejected selection. Create or resume inactive sessions before accepting."
+        },
+        "caller": {
+          "$ref": "#/definitions/HostCallbackCaller",
+          "description": "Runtime-derived identity of the requesting connection."
+        }
+      },
+      "required": [
+        "sessionId",
+        "caller"
+      ],
+      "additionalProperties": false,
+      "description": "A request to select a session in the controller's user interface.",
+      "stability": "experimental"
+    },
+    "HostForegroundSessionResult": {
+      "type": "object",
+      "properties": {
+        "success": {
+          "type": "boolean",
+          "description": "Whether the controller selected the requested SDK session or cleared its selection."
+        },
+        "error": {
+          "type": "string",
+          "description": "Reason for a refused request, when available."
+        }
+      },
+      "required": [
+        "success"
+      ],
+      "additionalProperties": false,
+      "description": "The controller's decision on a foreground-session request.",
       "stability": "experimental"
     },
     "HostGithubEnvironmentOptions": {
@@ -47996,6 +49094,103 @@
         "hostId"
       ],
       "description": "Listener readiness, returned only after binding and the supervised participant's SDK handshake.",
+      "stability": "experimental"
+    },
+    "HostTransportKind": {
+      "type": "string",
+      "enum": [
+        "tcp",
+        "stdio"
+      ],
+      "description": "Byte transport for a runtime-owned protocol server.",
+      "x-enumDescriptions": {
+        "tcp": "Bind a TCP listener; zero or omitted port selects an available port.",
+        "stdio": "Own the runtime process's standard input and output. Incomplete output prevents reuse until the process restarts."
+      },
+      "stability": "experimental"
+    },
+    "HostTransportProtocol": {
+      "type": "string",
+      "enum": [
+        "json-rpc",
+        "acp"
+      ],
+      "description": "Protocol served by a runtime-owned transport.",
+      "x-enumDescriptions": {
+        "json-rpc": "Serve the SDK JSON-RPC protocol on the existing runtime engine.",
+        "acp": "Serve Agent Client Protocol on the existing runtime engine."
+      },
+      "stability": "experimental"
+    },
+    "HostTransportRequest": {
+      "type": "object",
+      "properties": {
+        "transportId": {
+          "type": "string",
+          "description": "Runtime-generated identity returned by host.transports.start."
+        }
+      },
+      "required": [
+        "transportId"
+      ],
+      "additionalProperties": false,
+      "description": "Selects a transport owned by this SDK connection.",
+      "stability": "experimental"
+    },
+    "HostTransportStartRequest": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "$ref": "#/definitions/HostTransportProtocol",
+          "description": "Protocol to serve."
+        },
+        "transport": {
+          "$ref": "#/definitions/HostTransportKind",
+          "description": "TCP listener or process standard streams."
+        },
+        "hostname": {
+          "type": "string",
+          "description": "TCP address. Omitted values bind the IPv4 loopback address.\nACP accepts only loopback addresses. Non-loopback JSON-RPC requires a connection token."
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535,
+          "description": "TCP port. Zero or omission requests an available port."
+        },
+        "connectionToken": {
+          "type": "string",
+          "description": "SDK JSON-RPC connection token. Required for non-loopback JSON-RPC listeners; unsupported for ACP."
+        },
+        "acp": {
+          "$ref": "#/definitions/HostAcpTransportOptions",
+          "description": "Required ACP launcher inputs. Omit for JSON-RPC."
+        }
+      },
+      "required": [
+        "protocol",
+        "transport"
+      ],
+      "additionalProperties": false,
+      "description": "Starts a transport on the caller's existing runtime host. Requires private admission of the owning native SDK connection.",
+      "stability": "experimental"
+    },
+    "HostTransportStartResult": {
+      "type": "object",
+      "properties": {
+        "transportId": {
+          "type": "string",
+          "description": "Runtime-generated identity, scoped to the owning SDK connection."
+        },
+        "address": {
+          "type": "string",
+          "description": "Actual TCP socket address. Absent for standard streams."
+        }
+      },
+      "required": [
+        "transportId"
+      ],
+      "description": "A transport that is ready to accept requests on the existing runtime engine.",
       "stability": "experimental"
     },
     "HostUnpublishSessionRequest": {
@@ -50558,6 +51753,149 @@
       "description": "Persisted local session metadata, including identifiers, timestamps, summary/name, client, context, detached state, and task ID.",
       "title": "LocalSessionMetadataValue"
     },
+    "LocalSkillDefinition": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Declared name before invocation collision resolution."
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the skill."
+        },
+        "source": {
+          "$ref": "#/definitions/LocalSkillDefinitionSource",
+          "description": "Source that owns this definition."
+        },
+        "filePath": {
+          "type": "string",
+          "description": "Absolute definition file path."
+        },
+        "baseDir": {
+          "type": "string",
+          "description": "Absolute directory that holds supporting files."
+        },
+        "repositoryBoundary": {
+          "type": "string",
+          "description": "Checkout boundary for fresh reads of repository definitions."
+        },
+        "allowedTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Allowed tool specifications from frontmatter."
+        },
+        "content": {
+          "type": "string",
+          "description": "Complete skill file text, including YAML frontmatter."
+        },
+        "userInvocable": {
+          "type": "boolean",
+          "description": "Whether a user can invoke this definition."
+        },
+        "disableModelInvocation": {
+          "type": "boolean",
+          "description": "Whether model invocation is disabled."
+        },
+        "isCommand": {
+          "type": "boolean",
+          "description": "Whether a command file supplied this definition."
+        },
+        "argumentHint": {
+          "type": "string",
+          "description": "Freeform argument hint for a command picker."
+        },
+        "pluginName": {
+          "type": "string",
+          "description": "Owning plugin's name."
+        },
+        "pluginVersion": {
+          "type": "string",
+          "description": "Owning plugin's version."
+        },
+        "invocationName": {
+          "type": "string",
+          "description": "Collision-resolved invocation identity."
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source",
+        "filePath",
+        "baseDir",
+        "allowedTools",
+        "content",
+        "userInvocable",
+        "disableModelInvocation",
+        "isCommand"
+      ],
+      "additionalProperties": false,
+      "description": "Complete parsed definition for editor previews and inline skill expansion."
+    },
+    "LocalSkillDefinitionList": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LocalSkillDefinition",
+            "description": "Complete parsed definition for editor previews and inline skill expansion."
+          },
+          "description": "Definitions in canonical precedence order, including disabled local skills."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Nonfatal diagnostics for loaded definitions."
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Diagnostics for definitions that could not load."
+        },
+        "displayCwd": {
+          "type": "string",
+          "description": "Working directory used for relative diagnostic paths."
+        }
+      },
+      "required": [
+        "skills",
+        "warnings",
+        "errors",
+        "displayCwd"
+      ],
+      "additionalProperties": false,
+      "description": "Local definitions and diagnostics from an admitted runtime session."
+    },
+    "LocalSkillDefinitionSource": {
+      "type": "string",
+      "enum": [
+        "project",
+        "inherited",
+        "personal-copilot",
+        "personal-agents",
+        "plugin",
+        "custom",
+        "builtin"
+      ],
+      "description": "Source tiers that can supply a local skill definition.",
+      "x-enumDescriptions": {
+        "project": "The current project.",
+        "inherited": "An enclosing project directory.",
+        "personal-copilot": "Personal Copilot skills.",
+        "personal-agents": "Personal agent skills.",
+        "plugin": "An enabled plugin.",
+        "custom": "An explicit custom directory.",
+        "builtin": "A skill shipped with the runtime."
+      }
+    },
     "LocationPermissionsCleanupResult": {
       "type": "object",
       "properties": {
@@ -51058,6 +52396,26 @@
       "additionalProperties": false,
       "description": "Organization support information for end users.",
       "title": "ManagedCommunicationSupport",
+      "stability": "experimental"
+    },
+    "ManagedExtensionSource": {
+      "type": "string",
+      "enum": [
+        "host",
+        "plugins",
+        "user",
+        "project",
+        "session"
+      ],
+      "description": "Extension source category permitted by managed policy.",
+      "title": "ManagedExtensionSource",
+      "x-enumDescriptions": {
+        "host": "Standalone extensions supplied by the host, including runtime built-ins.",
+        "plugins": "Extensions from otherwise-eligible active plugins.",
+        "user": "Extensions from personal extension directories.",
+        "project": "Extensions from project extension directories.",
+        "session": "Extensions owned by the session."
+      },
       "stability": "experimental"
     },
     "ManagedFusionTier": {
@@ -53764,10 +55122,6 @@
     "McpConfigAddRequest": {
       "type": "object",
       "properties": {
-        "configDir": {
-          "type": "string",
-          "description": "Configuration root for the user MCP document. Omission retains the connection's root; overrides require a trusted host or direct SDK caller."
-        },
         "name": {
           "type": "string",
           "minLength": 1,
@@ -53777,6 +55131,10 @@
         "config": {
           "$ref": "#/definitions/McpSerializableServerConfig",
           "description": "MCP server configuration (stdio process or remote HTTP/SSE)"
+        },
+        "configDir": {
+          "type": "string",
+          "description": "Configuration root override. Omitted uses the current host's configuration root. Does not change the host or its authentication owner."
         }
       },
       "required": [
@@ -53892,6 +55250,67 @@
         "names"
       ]
     },
+    "McpConfigFile": {
+      "type": "object",
+      "properties": {
+        "file": {
+          "type": "string",
+          "description": "File name relative to the MCP configuration directory."
+        },
+        "mtimeMs": {
+          "type": "number",
+          "description": "Modification time in milliseconds since the Unix epoch."
+        },
+        "birthtimeMs": {
+          "type": "number",
+          "description": "Birth time in milliseconds since the Unix epoch, using the existing platform fallback when unavailable."
+        }
+      },
+      "required": [
+        "file",
+        "mtimeMs",
+        "birthtimeMs"
+      ],
+      "additionalProperties": false,
+      "description": "One regular JSON file in the MCP configuration directory.",
+      "title": "McpConfigFile",
+      "visibility": "internal"
+    },
+    "McpConfigFilesRequest": {
+      "type": "object",
+      "properties": {
+        "configDir": {
+          "type": "string",
+          "description": "Configuration root override. Omitted uses the host's root without changing its authentication owner."
+        }
+      },
+      "additionalProperties": false,
+      "description": "MCP configuration directory selection for metadata enumeration.",
+      "title": "McpConfigFilesRequest",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "McpConfigFilesResult": {
+      "type": "object",
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/McpConfigFile",
+            "description": "One regular JSON file in the MCP configuration directory.",
+            "visibility": "internal"
+          },
+          "description": "File metadata with stable ordering for equal whole-millisecond modification times."
+        }
+      },
+      "required": [
+        "files"
+      ],
+      "additionalProperties": false,
+      "description": "Regular JSON files in the MCP configuration directory, newest modification time first. Unreadable or absent directories return an empty list.",
+      "title": "McpConfigFilesResult",
+      "visibility": "internal"
+    },
     "McpConfigForConfigDirRequest": {
       "type": "object",
       "properties": {
@@ -53983,6 +55402,10 @@
           "type": "boolean",
           "default": false,
           "description": "Include workspace files only where the runtime confirms folder trust."
+        },
+        "resolvedWorkspaceTrust": {
+          "type": "boolean",
+          "description": "Folder-trust decision already resolved by an admitted in-process CLI host.\nOther clients must omit this field and use runtime folder-trust discovery."
         }
       },
       "required": [
@@ -54046,13 +55469,65 @@
       "title": "McpConfigMergeSourcesResult",
       "visibility": "internal"
     },
-    "McpConfigRemoveRequest": {
+    "McpConfigReadRequest": {
       "type": "object",
       "properties": {
         "configDir": {
           "type": "string",
-          "description": "Configuration root for the user MCP document and credentials. Omission retains the connection's root; overrides require a trusted host or direct SDK caller."
+          "description": "Configuration root override. Omitted uses the host's root without changing its authentication owner."
         },
+        "subDir": {
+          "type": "string",
+          "description": "Configuration name beneath mcp-config. Omitted or empty selects mcp-config.json, with the existing extensionless fallback."
+        },
+        "view": {
+          "$ref": "#/definitions/McpConfigReadView",
+          "description": "Result view. Omitted or document returns persisted JSON. Membership returns fresh raw user names without reading or clearing the validated cache."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Persisted MCP document or fresh raw membership selection. Does not change the existing normalized list response.",
+      "title": "McpConfigReadRequest",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "McpConfigReadResult": {
+      "type": "object",
+      "properties": {
+        "configJson": {
+          "type": "string",
+          "description": "Validated persisted JSON, including unknown document fields. Present only for the document view when the file exists. Installation-owned entries are visible only to the admitted host."
+        },
+        "names": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Fresh raw user server names, including invalid entries and excluding installation-owned entries. Present only for the membership view."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Persisted MCP document or raw user membership. Separate from the existing normalized list result to preserve public SDK construction patterns.",
+      "title": "McpConfigReadResult",
+      "visibility": "internal"
+    },
+    "McpConfigReadView": {
+      "type": "string",
+      "enum": [
+        "document",
+        "membership"
+      ],
+      "description": "Persisted MCP configuration projection. The default document view returns persisted JSON.",
+      "title": "McpConfigReadView",
+      "visibility": "internal",
+      "x-enumDescriptions": {
+        "document": "Return the persisted MCP document.",
+        "membership": "Return fresh raw user names without reading the validated cache."
+      }
+    },
+    "McpConfigRemoveRequest": {
+      "type": "object",
+      "properties": {
         "name": {
           "type": "string",
           "minLength": 1,
@@ -54062,6 +55537,10 @@
         "authClientIdMetadataUrl": {
           "type": "string",
           "description": "OAuth Client ID Metadata Document URL whose persisted credentials should also be removed."
+        },
+        "configDir": {
+          "type": "string",
+          "description": "Configuration root override. Omitted uses the current host's configuration root. Credential cleanup uses the same selected root without changing the authentication owner."
         }
       },
       "required": [
@@ -54263,6 +55742,30 @@
       "visibility": "internal",
       "stability": "experimental"
     },
+    "McpConfigWriteRequest": {
+      "type": "object",
+      "properties": {
+        "configDir": {
+          "type": "string",
+          "description": "Configuration root override. Omitted uses the host's root without changing its authentication owner."
+        },
+        "subDir": {
+          "type": "string",
+          "description": "Configuration name beneath mcp-config. Omitted or empty selects mcp-config.json, with the existing extensionless fallback."
+        },
+        "configJson": {
+          "type": "string",
+          "description": "Complete MCP configuration JSON document. Unknown top-level fields remain intact. Invalid server entries use the existing persistence validation rules."
+        }
+      },
+      "required": [
+        "configJson"
+      ],
+      "additionalProperties": false,
+      "description": "Atomic bulk MCP document write. Uses the same runtime-owned installation leases, validation, metadata preservation, and cache update as persisted configuration writes.",
+      "title": "McpConfigWriteRequest",
+      "visibility": "internal"
+    },
     "McpDiagnosticDetails": {
       "type": "object",
       "properties": {
@@ -54362,6 +55865,39 @@
       "description": "Name of the MCP server to disable for the session.",
       "title": "McpDisableRequest",
       "stability": "experimental"
+    },
+    "McpDiscoverPluginServersRequest": {
+      "type": "object",
+      "properties": {
+        "installedPlugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InstalledPlugin",
+            "description": "Installed plugin record from global state, with marketplace, version, install time, enabled state, cache path, and source."
+          },
+          "description": "Explicit non-builtin plugin records to inspect."
+        },
+        "builtinPluginNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Names selected from the runtime's registered builtins, regardless of their enabled defaults.\nPreview does not activate plugins. Requests cannot attest builtin roots."
+        },
+        "configDir": {
+          "type": "string",
+          "description": "Configuration directory override. Omission uses the server context."
+        },
+        "homeDirectory": {
+          "type": "string",
+          "description": "Host home directory. Omission uses the runtime home directory."
+        }
+      },
+      "required": [
+        "installedPlugins"
+      ],
+      "additionalProperties": false,
+      "description": "Plugin-only MCP configuration preview, without ambient user or workspace servers."
     },
     "McpDiscoverRequest": {
       "type": "object",
@@ -59646,19 +61182,22 @@
           "additionalProperties": {
             "$ref": "#/definitions/McpServerConfig",
             "description": "MCP server configuration (stdio, remote HTTP/SSE, or in-process)"
-          }
+          },
+          "description": "MCP server configurations indexed by server name."
         },
         "disabledServers": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Server names explicitly disabled by configuration."
         },
         "enabledServers": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "Server names explicitly enabled by configuration."
         },
         "policyCheckTrigger": {
           "type": "string",
@@ -61234,6 +62773,39 @@
       "additionalProperties": false,
       "description": "Owned installation that a listed MCP server's live configuration came from.",
       "title": "McpServerOwnership"
+    },
+    "McpServersConfig": {
+      "type": "object",
+      "properties": {
+        "mcpServers": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/McpServerConfig",
+            "description": "MCP server configuration (stdio, remote HTTP/SSE, or in-process)"
+          },
+          "description": "MCP server configurations indexed by server name."
+        },
+        "disabledServers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Server names explicitly disabled by configuration."
+        },
+        "enabledServers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Server names explicitly enabled by configuration."
+        }
+      },
+      "required": [
+        "mcpServers"
+      ],
+      "additionalProperties": false,
+      "description": "MCP server configurations keyed by server name.",
+      "title": "McpServersConfig"
     },
     "McpServerSource": {
       "type": "string",
@@ -63209,6 +64781,26 @@
       "visibility": "internal",
       "stability": "experimental"
     },
+    "ModelContextTierOption": {
+      "type": "object",
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Context-tier identifier accepted by model selection."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display label using only provider-published window sizes."
+        }
+      },
+      "required": [
+        "value",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A context-window choice with its runtime-resolved display label.",
+      "stability": "experimental"
+    },
     "ModelDescribeClientCatalogRequest": {
       "type": "object",
       "properties": {
@@ -64273,6 +65865,112 @@
       "additionalProperties": false,
       "description": "A non-fatal provider observation warning.",
       "title": "ModelProviderWarning",
+      "stability": "experimental"
+    },
+    "ModelRefinePromptRequest": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string",
+          "description": "Draft text to refine. The runtime does not add it to conversation history."
+        },
+        "attachId": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Original authenticated local attachment, when the in-process CLI refines an attached draft."
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "Input for utility-model prompt refinement without a conversation turn.",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "ModelSelectionPolicy": {
+      "type": "object",
+      "properties": {
+        "ready": {
+          "type": "boolean",
+          "description": "Whether this session has a loaded cache or registered catalog models."
+        },
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelSelectionPolicyEntry",
+            "description": "Runtime model policy for a host's model, reasoning, and context selectors."
+          },
+          "description": "Policy entries in cached catalog order, followed by additional registered models."
+        }
+      },
+      "required": [
+        "ready",
+        "models"
+      ],
+      "additionalProperties": false,
+      "description": "Policy from cached and registered models without a network request.",
+      "stability": "experimental"
+    },
+    "ModelSelectionPolicyEntry": {
+      "type": "object",
+      "properties": {
+        "modelId": {
+          "type": "string",
+          "description": "Catalog model identifier."
+        },
+        "providerId": {
+          "type": "string",
+          "description": "Provider identity for provider-qualified model selections."
+        },
+        "multiplier": {
+          "type": "number",
+          "description": "Premium-request multiplier resolved against the complete catalog."
+        },
+        "needsEnablement": {
+          "type": "boolean",
+          "description": "Whether this model requires user enablement."
+        },
+        "pickerCategory": {
+          "type": "string",
+          "description": "Runtime model category, when the catalog supplies one."
+        },
+        "priceCategory": {
+          "type": "string",
+          "description": "Runtime price category, when the catalog supplies one."
+        },
+        "reasoningEfforts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reasoning efforts the model currently permits."
+        },
+        "defaultReasoningEffort": {
+          "type": "string",
+          "description": "Runtime default reasoning effort, when available."
+        },
+        "contextTiers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ModelContextTierOption",
+            "description": "A context-window choice with its runtime-resolved display label."
+          },
+          "description": "Selectable context tiers, omitted when the model has no tier control."
+        },
+        "defaultContextTier": {
+          "type": "string",
+          "description": "Registry-preferred context tier, or the default tier when none is preferred."
+        }
+      },
+      "required": [
+        "modelId",
+        "multiplier",
+        "needsEnablement",
+        "reasoningEfforts"
+      ],
+      "additionalProperties": false,
+      "description": "Runtime model policy for a host's model, reasoning, and context selectors.",
       "stability": "experimental"
     },
     "ModelSetAllowedModelsRequest": {
@@ -65730,7 +67428,12 @@
         },
         {
           "$ref": "#/definitions/PermissionDecisionApproveForLocationApprovalExtensionPermissionAccess",
-          "description": "Location-scoped approval details for an extension's permission-gated capability access, keyed by extension name."
+          "description": "Legacy durable location approval for an extension.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/PermissionDecisionApproveForLocationApprovalExtensionLaunch",
+          "description": "Location-scoped approval to launch an extension."
         },
         {
           "$ref": "#/definitions/PermissionDecisionApproveForLocationApprovalExtensionEnvAccess",
@@ -65815,6 +67518,27 @@
       "description": "Location-scoped approval details for an extension's access to sensitive environment variables, keyed by extension name and the exact set of variable names.",
       "title": "PermissionDecisionApproveForLocationApprovalExtensionEnvAccess"
     },
+    "PermissionDecisionApproveForLocationApprovalExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Extension launch approval kind"
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the approved extension."
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Location-scoped approval to launch an extension.",
+      "title": "PermissionDecisionApproveForLocationApprovalExtensionLaunch"
+    },
     "PermissionDecisionApproveForLocationApprovalExtensionManagement": {
       "type": "object",
       "properties": {
@@ -65853,8 +67577,9 @@
         "extensionName"
       ],
       "additionalProperties": false,
-      "description": "Location-scoped approval details for an extension's permission-gated capability access, keyed by extension name.",
-      "title": "PermissionDecisionApproveForLocationApprovalExtensionPermissionAccess"
+      "description": "Legacy durable location approval for an extension.",
+      "title": "PermissionDecisionApproveForLocationApprovalExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "PermissionDecisionApproveForLocationApprovalMcp": {
       "type": "object",
@@ -66042,7 +67767,12 @@
         },
         {
           "$ref": "#/definitions/PermissionDecisionApproveForSessionApprovalExtensionPermissionAccess",
-          "description": "Session-scoped approval details for an extension's permission-gated capability access, keyed by extension name."
+          "description": "Legacy durable session approval for an extension.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/PermissionDecisionApproveForSessionApprovalExtensionLaunch",
+          "description": "Session-scoped approval to launch an extension."
         },
         {
           "$ref": "#/definitions/PermissionDecisionApproveForSessionApprovalExtensionEnvAccess",
@@ -66127,6 +67857,27 @@
       "description": "Session-scoped approval details for an extension's access to sensitive environment variables, keyed by extension name and the exact set of variable names.",
       "title": "PermissionDecisionApproveForSessionApprovalExtensionEnvAccess"
     },
+    "PermissionDecisionApproveForSessionApprovalExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Extension launch approval kind"
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the approved extension."
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Session-scoped approval to launch an extension.",
+      "title": "PermissionDecisionApproveForSessionApprovalExtensionLaunch"
+    },
     "PermissionDecisionApproveForSessionApprovalExtensionManagement": {
       "type": "object",
       "properties": {
@@ -66165,8 +67916,9 @@
         "extensionName"
       ],
       "additionalProperties": false,
-      "description": "Session-scoped approval details for an extension's permission-gated capability access, keyed by extension name.",
-      "title": "PermissionDecisionApproveForSessionApprovalExtensionPermissionAccess"
+      "description": "Legacy durable session approval for an extension.",
+      "title": "PermissionDecisionApproveForSessionApprovalExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "PermissionDecisionApproveForSessionApprovalMcp": {
       "type": "object",
@@ -66397,7 +68149,7 @@
         },
         "userFeedback": {
           "type": "string",
-          "description": "Optional user-authored explanation of this decision, independent of approval scope. Collected only in restricted telemetry for accepted human responses to Assisted Permissions prompts. Never persisted in session history, sent to the agent or judge, or used to create approval rules. Existing rejection feedback is separate."
+          "description": "Optional user-authored explanation of this decision, independent of approval scope. Collected for accepted human responses to Assisted Permissions prompts: in restricted telemetry, or, when the prompt's `assistedApproval.userFeedbackUpload` is true, uploaded to GitHub with the redacted session event log after the user consents. Never persisted in session history, sent to the agent or judge, or used to create approval rules. Existing rejection feedback is separate."
         }
       },
       "required": [
@@ -66967,6 +68719,21 @@
       "additionalProperties": false,
       "description": "Indicates whether the supplied path is within the session's workspace directory.",
       "title": "PermissionPathsWorkspaceCheckResult"
+    },
+    "PermissionPendingPromptShownNotification": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "The pending permission request. The runtime uses its captured message and original notification owner."
+        }
+      },
+      "required": [
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "description": "A rendered prompt for one runtime-owned permission request.",
+      "stability": "experimental"
     },
     "PermissionPromptShownNotification": {
       "type": "object",
@@ -67994,7 +69761,12 @@
         },
         {
           "$ref": "#/definitions/PermissionsLocationsAddToolApprovalDetailsExtensionPermissionAccess",
-          "description": "Location-persisted tool approval details for an extension's permission-gated capability access, keyed by extension name."
+          "description": "Legacy durable location approval for an extension.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/PermissionsLocationsAddToolApprovalDetailsExtensionLaunch",
+          "description": "Location-persisted approval to launch an extension."
         },
         {
           "$ref": "#/definitions/PermissionsLocationsAddToolApprovalDetailsExtensionEnvAccess",
@@ -68079,6 +69851,27 @@
       "description": "Location-persisted tool approval details for an extension's access to sensitive environment variables, keyed by extension name and the exact set of variable names.",
       "title": "PermissionsLocationsAddToolApprovalDetailsExtensionEnvAccess"
     },
+    "PermissionsLocationsAddToolApprovalDetailsExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Extension launch approval kind"
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the approved extension."
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Location-persisted approval to launch an extension.",
+      "title": "PermissionsLocationsAddToolApprovalDetailsExtensionLaunch"
+    },
     "PermissionsLocationsAddToolApprovalDetailsExtensionManagement": {
       "type": "object",
       "properties": {
@@ -68117,8 +69910,9 @@
         "extensionName"
       ],
       "additionalProperties": false,
-      "description": "Location-persisted tool approval details for an extension's permission-gated capability access, keyed by extension name.",
-      "title": "PermissionsLocationsAddToolApprovalDetailsExtensionPermissionAccess"
+      "description": "Legacy durable location approval for an extension.",
+      "title": "PermissionsLocationsAddToolApprovalDetailsExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "PermissionsLocationsAddToolApprovalDetailsMcp": {
       "type": "object",
@@ -69020,6 +70814,28 @@
       "description": "Identifies a plugin and its configured marketplace without accepting configuration or policy overrides.",
       "title": "PluginCheckUpdateRequest",
       "stability": "experimental"
+    },
+    "PluginDirectoryMetadata": {
+      "type": "object",
+      "properties": {
+        "pluginPath": {
+          "type": "string",
+          "description": "Plugin cache path identifying the corresponding installed-plugin record."
+        },
+        "canonicalDirectory": {
+          "type": "string",
+          "description": "Canonical directory eligible for the host's existing plugin read grant."
+        },
+        "description": {
+          "type": "string",
+          "description": "Description reported by the plugin manifest."
+        }
+      },
+      "required": [
+        "pluginPath"
+      ],
+      "additionalProperties": false,
+      "description": "Directory metadata resolved by the runtime for an explicit plugin mount."
     },
     "PluginInspectInventoryRequest": {
       "type": "object",
@@ -70491,6 +72307,14 @@
           },
           "description": "Active records, including trusted live marketplaces and explicit directories."
         },
+        "builtinPlugins": {
+          "type": "array",
+          "items": {
+            "x-opaque-json": true
+          },
+          "default": [],
+          "description": "Registered builtins with activation from this configuration root and managed policy."
+        },
         "persistedPlugins": {
           "type": "array",
           "items": {
@@ -70602,6 +72426,63 @@
       ],
       "additionalProperties": false,
       "description": "Canonical activation after workspace consent and plugin policy reconciliation."
+    },
+    "PluginsScanDirectoriesRequest": {
+      "type": "object",
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Plugin directories in caller precedence order."
+        },
+        "workingDirectory": {
+          "type": "string",
+          "description": "Base directory for relative paths. Empty retains launcher-relative resolution."
+        }
+      },
+      "required": [
+        "paths",
+        "workingDirectory"
+      ],
+      "additionalProperties": false,
+      "description": "Explicit directories to inspect without installing or activating their contents."
+    },
+    "PluginsScanDirectoriesResult": {
+      "type": "object",
+      "properties": {
+        "plugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InstalledPlugin",
+            "description": "Installed plugin record from global state, with marketplace, version, install time, enabled state, cache path, and source."
+          },
+          "description": "Synthetic installed-plugin records for valid directories."
+        },
+        "directories": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PluginDirectoryMetadata",
+            "description": "Directory metadata resolved by the runtime for an explicit plugin mount."
+          },
+          "description": "Runtime-resolved directory metadata, in the same order as the plugin records."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Report-and-ignore diagnostics for rejected directories or manifest fields."
+        }
+      },
+      "required": [
+        "plugins",
+        "directories",
+        "warnings"
+      ],
+      "additionalProperties": false,
+      "description": "Recognized directory mounts and their manifest diagnostics."
     },
     "PluginsUninstallRequest": {
       "type": "object",
@@ -71080,6 +72961,10 @@
           "type": "boolean",
           "description": "Whether this definition replaces a built-in tool with the same name."
         },
+        "onlyOverridesBuiltInTool": {
+          "type": "boolean",
+          "description": "Replace a same-named built-in only when it exists for the executing model.\nOtherwise ignore this tool. This takes precedence over `overridesBuiltInTool`."
+        },
         "skipPermission": {
           "type": "boolean",
           "description": "Whether execution bypasses the normal tool permission prompt."
@@ -71092,6 +72977,10 @@
         "defer": {
           "$ref": "#/definitions/ProtocolExternalToolDefer",
           "description": "Tool-loading deferral policy."
+        },
+        "exposure": {
+          "$ref": "#/definitions/ProtocolExternalToolExposure",
+          "description": "Controls how agents receive this tool. Omitted or `automatic` preserves\nnormal tool selection. `explicit` makes the tool available only to custom\nagents whose `tools` list names it. This controls model-visible exposure,\nnot permission to execute the tool."
         },
         "isTerminal": {
           "type": "boolean",
@@ -71120,6 +73009,20 @@
       "additionalProperties": false,
       "description": "Serializable definition of a caller-implemented tool whose execution is handled over the SDK connection.",
       "title": "ProtocolExternalToolDefinition",
+      "stability": "experimental"
+    },
+    "ProtocolExternalToolExposure": {
+      "type": "string",
+      "enum": [
+        "automatic",
+        "explicit"
+      ],
+      "description": "Controls how agents receive an external tool definition. This is a visibility policy, not an execution permission.",
+      "title": "ProtocolExternalToolExposure",
+      "x-enumDescriptions": {
+        "automatic": "Use normal tool selection: the default agent receives the tool, unrestricted custom agents inherit it, and custom agents with tool lists receive it only when listed.",
+        "explicit": "Expose the tool only to custom agents whose tools list explicitly names it."
+      },
       "stability": "experimental"
     },
     "ProtocolExternalToolNamespace": {
@@ -75668,6 +77571,42 @@
       "description": "Repository context for the remote session.",
       "title": "RemoteSessionRepository"
     },
+    "RemoteWaitForStartRequest": {
+      "type": "object",
+      "properties": {
+        "timeoutMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum wait in milliseconds; omission uses the cloud startup default."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Waits for the attached cloud task to publish session.start. Does not create a task or shut down the retained session.",
+      "title": "RemoteWaitForStartRequest",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "RemoteWaitForStartResult": {
+      "type": "object",
+      "properties": {
+        "started": {
+          "type": "boolean",
+          "description": "True only after the attached cloud task publishes session.start."
+        },
+        "errorMessage": {
+          "type": "string",
+          "description": "Startup error when started is false; absent on success."
+        }
+      },
+      "required": [
+        "started"
+      ],
+      "additionalProperties": false,
+      "description": "Reports cloud host readiness and the existing startup error when the host did not start. The caller retains cleanup ownership.",
+      "title": "RemoteWaitForStartResult",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
     "RepoSettingsEditRequest": {
       "type": "object",
       "properties": {
@@ -75978,6 +77917,168 @@
       "title": "RuntimeCommandCatalogRequest",
       "stability": "experimental"
     },
+    "RuntimeHostConfiguration": {
+      "type": "object",
+      "properties": {
+        "configDirectory": {
+          "type": "string",
+          "description": "State and configuration directory. Applied before authentication and settings initialization."
+        },
+        "workingDirectory": {
+          "type": "string",
+          "description": "Working directory for host defaults and relative launcher paths; does not change process cwd."
+        },
+        "integrationId": {
+          "type": "string",
+          "description": "Consumer integration identity for sessions created by the host."
+        },
+        "sessionCapabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Capabilities that the host provides to its sessions."
+        },
+        "mcpAppsRequestEnabled": {
+          "type": "boolean",
+          "description": "Whether the host supports MCP App requests."
+        },
+        "allowAllMcpServerInstructions": {
+          "type": "boolean",
+          "description": "Whether sessions accept instructions from all configured MCP servers."
+        },
+        "requireManagedSettings": {
+          "type": "boolean",
+          "description": "Require managed settings even when a session request does not opt in."
+        },
+        "sessionLifecycleMode": {
+          "$ref": "#/definitions/SessionLifecycleMode",
+          "description": "Hook default for SDK creation and cold resume. Raw sessions.open retains its existing defaults."
+        },
+        "persistUnnamedSessions": {
+          "type": "boolean",
+          "description": "Persist local sessions that have no user-supplied name."
+        },
+        "claimSessionOnResume": {
+          "type": "boolean",
+          "description": "Claim existing local storage before reading a resumed session, including resident resumes."
+        },
+        "rejectResumeOfSessionInUse": {
+          "type": "boolean",
+          "description": "Refuse cold resume when another live process owns the session. Claims before reading history."
+        },
+        "featureFlags": {
+          "description": "Resolved host feature flags. Session construction retains caller-specific flags separately.",
+          "x-opaque-json": true
+        },
+        "experimentalFeatureFlags": {
+          "description": "Resolved host experimental feature flags.",
+          "x-opaque-json": true
+        },
+        "nonExperimentalFeatureFlags": {
+          "description": "Resolved host non-experimental feature flags.",
+          "x-opaque-json": true
+        },
+        "contextManagementToolsConfigPreference": {
+          "type": "boolean",
+          "description": "Explicit host preference for context-management tools."
+        },
+        "contextManagementToolsSubagentsConfigPreference": {
+          "type": "boolean",
+          "description": "Explicit host preference for subagent context-management tools."
+        },
+        "expAudience": {
+          "$ref": "#/definitions/RuntimeHostExpAudience",
+          "description": "Audience inputs used by the host's experiment assignment cache."
+        },
+        "connectorsHostOverride": {
+          "type": "boolean",
+          "description": "Explicit host override for the CONNECTORS flag."
+        },
+        "managedMcpExpOverride": {
+          "description": "Explicit host override for the managed MCP experiment.",
+          "x-opaque-json": true
+        },
+        "managedMcpHostOverride": {
+          "type": "boolean",
+          "description": "Resolved host value of the MANAGED_MCP_SERVERS flag."
+        },
+        "connectorsHostConfigPreference": {
+          "type": "boolean",
+          "description": "Host-owned connectors setting, when it replaces the stored user preference."
+        },
+        "connectorFlagEnvironment": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Host flag-resolution environment, separate from the live credential owner."
+        },
+        "modelFamily": {
+          "type": "string",
+          "description": "Default model family for new sessions."
+        },
+        "builtinPlugins": {
+          "type": "array",
+          "items": {
+            "x-opaque-json": true
+          },
+          "description": "Host-owned built-in plugin descriptors."
+        },
+        "additionalPlugins": {
+          "type": "array",
+          "items": {
+            "x-opaque-json": true
+          },
+          "description": "Additional host plugin descriptors."
+        },
+        "additionalMcpServers": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": true,
+          "description": "Additional MCP server defaults. Explicit session entries take precedence."
+        },
+        "builtinSkillsDirectory": {
+          "type": "string",
+          "description": "Directory that contains host-provided built-in skills."
+        },
+        "eventsLogDirectory": {
+          "type": "string",
+          "description": "Optional destination for session event logs."
+        },
+        "eventsLogIncludesSubagents": {
+          "type": "boolean",
+          "description": "Include subagent events in the configured event logs."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Session defaults for an SDK-owned in-process runtime. Omitted values retain runtime defaults.\nAuthentication remains with the live auth owner or the SDK's authentication configuration.",
+      "stability": "experimental"
+    },
+    "RuntimeHostExpAudience": {
+      "type": "object",
+      "properties": {
+        "isExperimental": {
+          "type": "boolean",
+          "description": "Whether the host enables experimental features."
+        },
+        "streamerMode": {
+          "type": "boolean",
+          "description": "Whether the host enables streamer mode."
+        },
+        "firstLaunchAtMillis": {
+          "type": "number",
+          "description": "Time of the first launch, in milliseconds since the Unix epoch."
+        }
+      },
+      "required": [
+        "isExperimental",
+        "streamerMode"
+      ],
+      "additionalProperties": false,
+      "description": "Host experiment audience inputs. These values do not contain credentials.",
+      "stability": "experimental"
+    },
     "RuntimeOpenBrowserRequest": {
       "type": "object",
       "properties": {
@@ -76225,6 +78326,13 @@
         "proxy": {
           "$ref": "#/definitions/SandboxConfigUserPolicyNetworkProxy",
           "description": "HTTP(S) proxy for sandboxed traffic. This is the built-in local proxy's upstream: every sandboxed command reaches it through a loopback listener, so credentials stay in the runtime and never reach the child. On Windows the sandbox also needs local network access, because it reaches that listener over host loopback. Configure credentials in the separate username/password fields. The transient local listener URL is never persisted."
+        },
+        "extraCaCertificates": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Absolute paths of PEM files holding public CA certificates to trust, in addition to the system roots, for sandboxed traffic that passes through the built-in proxy. Use this for a local developer proxy that intercepts TLS. The proxy verifies its upstream proxy and the destinations behind it against these certificates, and sandboxed commands receive a trust bundle that includes them through NODE_EXTRA_CA_CERTS, SSL_CERT_FILE, REQUESTS_CA_BUNDLE, CURL_CA_BUNDLE and GIT_SSL_CAINFO. Each file must contain at least one CA certificate and no private key; an unreadable, relative or invalid entry stops the launch. A listed CA can vouch for any destination, so add only CAs you trust. Applies only when the built-in proxy is active."
         }
       },
       "additionalProperties": false,
@@ -78492,6 +80600,11 @@
     "SendMessagesRequest": {
       "type": "object",
       "properties": {
+        "maxToolTurns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Overrides the maximum logical model turns for the entire batch, including an empty batch. Zero permits no model turns. Not supported for immediate steering."
+        },
         "messages": {
           "type": "array",
           "items": {
@@ -78546,7 +80659,19 @@
       "additionalProperties": false,
       "description": "Parameters for sending zero or more user messages to the session in a single turn. Remote-backed (Mission Control) sessions do not support this method and will return an error.",
       "title": "SendMessagesRequest",
-      "stability": "experimental"
+      "stability": "experimental",
+      "x-legacy-parameters": [
+        "messages",
+        "mode",
+        "prepend",
+        "agentMode",
+        "requestHeaders",
+        "responseFormat",
+        "traceparent",
+        "tracestate",
+        "clientTurnId",
+        "wait"
+      ]
     },
     "SendMessagesResult": {
       "type": "object",
@@ -78582,6 +80707,11 @@
     "SendRequest": {
       "type": "object",
       "properties": {
+        "maxToolTurns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Overrides the maximum logical model turns for this request. Zero permits no model turns; needing another turn after the limit is an error. Not supported for immediate steering."
+        },
         "prompt": {
           "type": "string",
           "description": "The user message text"
@@ -78667,7 +80797,26 @@
       "additionalProperties": false,
       "description": "Parameters for sending a user message to the session",
       "title": "SendRequest",
-      "stability": "experimental"
+      "stability": "experimental",
+      "x-legacy-parameters": [
+        "prompt",
+        "displayPrompt",
+        "attachments",
+        "mode",
+        "prepend",
+        "billable",
+        "requiredTool",
+        "source",
+        "agentAuthored",
+        "agentMode",
+        "requestHeaders",
+        "responseFormat",
+        "traceparent",
+        "tracestate",
+        "clientTurnId",
+        "sendAdmissionId",
+        "wait"
+      ]
     },
     "SendResult": {
       "type": "object",
@@ -80472,6 +82621,63 @@
       "title": "SessionFsWriteFileRequest",
       "stability": "experimental"
     },
+    "SessionHandoffConfirmationRequest": {
+      "type": "object",
+      "properties": {
+        "callbackId": {
+          "type": "string",
+          "description": "The callback ID supplied by the handoff requester."
+        },
+        "localRepo": {
+          "type": "string",
+          "description": "The owner/name of the local repository."
+        },
+        "remoteRepo": {
+          "type": "string",
+          "description": "The owner/name recorded by the remote session."
+        }
+      },
+      "required": [
+        "callbackId",
+        "localRepo",
+        "remoteRepo"
+      ],
+      "additionalProperties": false,
+      "description": "Requests confirmation before a handoff uses a different local repository."
+    },
+    "SessionHandoffConfirmationResponse": {
+      "type": "object",
+      "properties": {
+        "confirmed": {
+          "type": "boolean",
+          "description": "Whether the requester permits the handoff to use the local repository."
+        }
+      },
+      "required": [
+        "confirmed"
+      ],
+      "additionalProperties": false,
+      "description": "A decision for the handoff's repository mismatch."
+    },
+    "SessionHandoffProgressNotification": {
+      "type": "object",
+      "properties": {
+        "callbackId": {
+          "type": "string",
+          "description": "The callback ID supplied by the handoff requester."
+        },
+        "update": {
+          "$ref": "#/definitions/SessionsOpenProgress",
+          "description": "The runtime-owned handoff step and its current status."
+        }
+      },
+      "required": [
+        "callbackId",
+        "update"
+      ],
+      "additionalProperties": false,
+      "description": "Progress for one remote handoff requested through `sessions.open`."
+    },
     "SessionImportCounts": {
       "type": "object",
       "properties": {
@@ -80545,6 +82751,20 @@
           ],
           "description": "Explicit session name override."
         },
+        "clientName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Identifier of the application that owns the imported session."
+        },
+        "clientKind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Structured client kind used by runtime behavior gates."
+        },
         "dryRun": {
           "type": [
             "boolean",
@@ -80560,7 +82780,15 @@
       ],
       "additionalProperties": false,
       "description": "Input for a semantic session import.",
-      "stability": "experimental"
+      "stability": "experimental",
+      "x-legacy-parameters": [
+        "jsonl",
+        "inputPath",
+        "defaultWorkingDirectory",
+        "workingDirectory",
+        "name",
+        "dryRun"
+      ]
     },
     "SessionImportResult": {
       "type": "object",
@@ -80787,6 +83015,18 @@
       "additionalProperties": false,
       "description": "Source descriptor for a direct URL plugin install, with URL, optional ref or full commit SHA, and optional subpath.",
       "title": "SessionInstalledPluginSourceUrl"
+    },
+    "SessionLifecycleMode": {
+      "type": "string",
+      "enum": [
+        "interactive",
+        "per-turn"
+      ],
+      "description": "Hook lifetime for a local session.",
+      "x-enumDescriptions": {
+        "interactive": "Run session end hooks at session shutdown.",
+        "per-turn": "Run session end hooks after each completed turn."
+      }
     },
     "SessionLimitPredictionBaselineData": {
       "type": "object",
@@ -81764,6 +84004,26 @@
       "description": "Cost-category metadata for a CAPI model.",
       "title": "SessionModelPriceCategory"
     },
+    "SessionNameMatch": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Session directory identifier. The candidate need not have a UUID or event history."
+        },
+        "name": {
+          "type": "string",
+          "description": "Original decoded name from the persisted workspace metadata, without normalization or trimming."
+        }
+      },
+      "required": [
+        "sessionId",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "Persisted name candidate, not a guarantee of valid history or successful resume.",
+      "title": "SessionNameMatch"
+    },
     "SessionOpenAgentOptions": {
       "type": "object",
       "properties": {
@@ -81814,6 +84074,11 @@
     "SessionOpenExecutionOptions": {
       "type": "object",
       "properties": {
+        "maxToolTurns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Default maximum logical model turns per request. Zero permits no model turns. Needing another turn after the limit is an error."
+        },
         "continueOnAutoMode": {
           "type": "boolean",
           "description": "Whether auto-mode continuation is enabled."
@@ -82107,6 +84372,10 @@
         "clientKind": {
           "type": "string",
           "description": "Structured client kind used for runtime behavior gates."
+        },
+        "sessionLifecycleMode": {
+          "$ref": "#/definitions/SessionLifecycleMode",
+          "description": "Controls local session end hooks: `interactive` defers them to shutdown; `per-turn` runs them after each completed turn.\nOmission or null selects `per-turn` on this raw API. The SDK helper defaults do not apply.\nApplied at creation and cold resume; ignored for resident and cloud sessions.\nNot persisted; supply it again on cold resume."
         },
         "lspClientName": {
           "type": "string",
@@ -82486,7 +84755,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Startup prompts queued by user-level hook configs at session creation. Only populated when status is `created`; resumed sessions return an empty array."
+          "description": "Startup prompts from local hook configs after creation or handoff. Resumed sessions return an empty array."
         },
         "remoteSessionId": {
           "type": "string",
@@ -83880,6 +86149,44 @@
       "description": "Redacted validation and memory-tool settings for a session.",
       "title": "SessionSettingsValidationSnapshot"
     },
+    "SessionsFindByNameRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Exact persisted name to match after ECMAScript whitespace trimming of the query, Unicode case folding, and canonical composition. Stored names are not trimmed. A blank query returns no matches without scanning."
+        },
+        "configDir": {
+          "type": "string",
+          "description": "Configuration directory containing the session state. Omitted or empty to use the server's configured home. The lookup does not change the server's storage context."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "Friendly name to find in the configured or explicitly selected session profile.",
+      "title": "SessionsFindByNameRequest"
+    },
+    "SessionsFindByNameResult": {
+      "type": "object",
+      "properties": {
+        "matches": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SessionNameMatch",
+            "description": "Persisted name candidate, not a guarantee of valid history or successful resume."
+          },
+          "description": "Every match in directory enumeration order, without sorting, deduplication, or a limit. Order is not stable across calls."
+        }
+      },
+      "required": [
+        "matches"
+      ],
+      "additionalProperties": false,
+      "description": "All local persisted name candidates, including candidates without resumable history.",
+      "title": "SessionsFindByNameResult"
+    },
     "SessionsFindByPrefixRequest": {
       "type": "object",
       "properties": {
@@ -84220,6 +86527,10 @@
         "clientName": {
           "type": "string",
           "description": "Name of the embedding client."
+        },
+        "clientKind": {
+          "type": "string",
+          "description": "Structured client kind used by runtime behavior gates."
         }
       },
       "required": [
@@ -84228,7 +86539,17 @@
         "defaultWorkingDirectory"
       ],
       "additionalProperties": false,
-      "description": "Semantic conversation input for local import or validation."
+      "description": "Semantic conversation input for local import or validation.",
+      "x-legacy-parameters": [
+        "jsonl",
+        "inputPath",
+        "defaultWorkingDirectory",
+        "settings",
+        "dryRun",
+        "workingDirectory",
+        "name",
+        "clientName"
+      ]
     },
     "SessionsImportSemanticResult": {
       "type": "object",
@@ -84800,13 +87121,17 @@
           "$ref": "#/definitions/SessionsOpenHandoffTaskType",
           "description": "Task type determines the handoff strategy (CCA fetches events; CLI prepares a transient session)."
         },
+        "callbackId": {
+          "type": "string",
+          "description": "Correlates optional progress and confirmation callbacks on the requesting SDK connection."
+        },
         "onProgress": {
-          "description": "In-process progress callback `(update) => void` invoked for each handoff step. Marked internal because a function reference cannot cross the JSON-RPC boundary. The host-side `handoffSession` is already declared as `AsyncGenerator<HandoffProgress, HandoffResult>`; the schema layer flattens it because it does not yet support streaming methods. The wire-clean replacement is to expose the AsyncGenerator directly (or use vscode-jsonrpc `$/progress` notifications) once the schema/transport layer supports it.",
+          "description": "Legacy in-process progress callback. SDK connections use callbackId and sessionHandoff.progress notifications instead; function references cannot cross JSON-RPC.",
           "visibility": "internal",
           "x-opaque-in-process": true
         },
         "onConfirm": {
-          "description": "In-process confirmation callback `(request) => boolean | Promise<boolean>` invoked when the handoff needs the caller to confirm a non-fatal blocker (e.g. a repository mismatch between the current working directory and the remote session). Returning `true` proceeds with the handoff; returning `false` (or omitting the callback) aborts it. Marked internal because a function reference cannot cross the JSON-RPC boundary, for the same reasons as `onProgress`.",
+          "description": "Legacy in-process confirmation callback. SDK connections use callbackId and sessionHandoff.confirm requests instead; missing or declined confirmation refuses a repository mismatch.",
           "visibility": "internal",
           "x-opaque-in-process": true
         }
@@ -88352,6 +90677,99 @@
       "title": "SkillResourceSetEnabledRequest",
       "visibility": "internal"
     },
+    "SkillsCacheGeneration": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Monotonic runtime cache invalidation generation."
+        }
+      },
+      "required": [
+        "generation"
+      ],
+      "additionalProperties": false,
+      "description": "Current runtime skill cache generation."
+    },
+    "SkillScanInputs": {
+      "type": "object",
+      "properties": {
+        "traversalDirectory": {
+          "type": "string",
+          "description": "Monorepo traversal start. Omission scans only the explicit repository boundary."
+        },
+        "projectRoot": {
+          "type": "string",
+          "description": "Repository boundary for project discovery. Omit it outside a repository."
+        },
+        "customDirectories": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional user-configured skill directories."
+        },
+        "skillSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkillScanSource",
+            "description": "A skill or command directory supplied explicitly by a client."
+          },
+          "description": "Explicit skill directories and their source metadata."
+        },
+        "commandSources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/SkillScanSource",
+            "description": "A skill or command directory supplied explicitly by a client."
+          },
+          "description": "Explicit command directories and their source metadata."
+        }
+      },
+      "required": [
+        "customDirectories",
+        "skillSources",
+        "commandSources"
+      ],
+      "additionalProperties": false,
+      "description": "Explicit discovery inputs for clients that compose their own source set."
+    },
+    "SkillScanSource": {
+      "type": "object",
+      "properties": {
+        "pluginId": {
+          "type": "string",
+          "description": "Stable source identifier for an owning plugin, when supplied."
+        },
+        "path": {
+          "type": "string",
+          "description": "Absolute directory to scan."
+        },
+        "source": {
+          "$ref": "#/definitions/LocalSkillDefinitionSource",
+          "description": "Discovery source, such as plugin, project, or custom."
+        },
+        "pluginName": {
+          "type": "string",
+          "description": "Owning plugin's name, when applicable."
+        },
+        "pluginVersion": {
+          "type": "string",
+          "description": "Owning plugin's version, when applicable."
+        },
+        "tier": {
+          "type": "string",
+          "description": "Source precedence tier, when explicitly supplied."
+        }
+      },
+      "required": [
+        "path",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "A skill or command directory supplied explicitly by a client."
+    },
     "SkillsConfigSetDisabledSkillsRequest": {
       "type": "object",
       "properties": {
@@ -88417,6 +90835,26 @@
     "SkillsDiscoverRequest": {
       "type": "object",
       "properties": {
+        "configDir": {
+          "type": "string",
+          "description": "Configuration directory override. Omission uses the server context."
+        },
+        "homeDirectory": {
+          "type": "string",
+          "description": "Host home directory for personal discovery roots."
+        },
+        "builtinDir": {
+          "type": "string",
+          "description": "Host-resolved directory for bundled skill definitions."
+        },
+        "blockUserAndWorkspaceSkills": {
+          "type": "boolean",
+          "description": "Excludes user and workspace sources for a policy-constrained preview."
+        },
+        "configOverride": {
+          "description": "Complete settings object for an unsaved configuration preview.",
+          "x-opaque-json": true
+        },
         "projectPaths": {
           "type": "array",
           "items": {
@@ -88445,7 +90883,13 @@
       },
       "additionalProperties": false,
       "description": "Optional project paths and additional skill directories to include in discovery.",
-      "title": "SkillsDiscoverRequest"
+      "title": "SkillsDiscoverRequest",
+      "x-legacy-parameters": [
+        "projectPaths",
+        "skillDirectories",
+        "ignoredSkillsLocations",
+        "excludeHostSkills"
+      ]
     },
     "SkillsEnableRequest": {
       "type": "object",
@@ -88493,9 +90937,33 @@
       "description": "Persisted enablement update for one owned Skill installation.",
       "title": "SkillSetEnabledRequest"
     },
+    "SkillsGetAttachedDiagnosticsRequest": {
+      "type": "object",
+      "properties": {
+        "attachId": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Identity of the active local attachment to the owning session."
+        }
+      },
+      "required": [
+        "attachId"
+      ],
+      "additionalProperties": false,
+      "description": "Reads skill diagnostics through the original authenticated local attachment.",
+      "stability": "experimental"
+    },
     "SkillsGetDiscoveryPathsRequest": {
       "type": "object",
       "properties": {
+        "configDir": {
+          "type": "string",
+          "description": "Configuration directory override. Omission uses the server context."
+        },
+        "homeDirectory": {
+          "type": "string",
+          "description": "Host home directory for personal discovery roots."
+        },
         "skillDirectories": {
           "type": "array",
           "items": {
@@ -88524,7 +90992,13 @@
       },
       "additionalProperties": false,
       "description": "Optional project paths to enumerate.",
-      "title": "SkillsGetDiscoveryPathsRequest"
+      "title": "SkillsGetDiscoveryPathsRequest",
+      "x-legacy-parameters": [
+        "skillDirectories",
+        "projectPaths",
+        "ignoredSkillsLocations",
+        "excludeHostSkills"
+      ]
     },
     "SkillsGetInvokedResult": {
       "type": "object",
@@ -88700,6 +91174,150 @@
       "additionalProperties": false,
       "description": "Diagnostics from reloading skill definitions, with warnings and errors as separate lists.",
       "title": "SkillsLoadDiagnostics"
+    },
+    "SkillsLoadRequest": {
+      "type": "object",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for monorepo traversal and error display."
+        },
+        "configDir": {
+          "type": "string",
+          "description": "Configuration directory override. Omission uses the server context."
+        },
+        "homeDirectory": {
+          "type": "string",
+          "description": "Host home directory. Omission uses the runtime's home directory."
+        },
+        "environmentSkillDirectories": {
+          "type": "string",
+          "description": "Host skill-directory environment value. Empty disables environment roots.\nOmission reads COPILOT_SKILLS_DIRS from the runtime environment."
+        },
+        "builtinDirectory": {
+          "type": "string",
+          "description": "Directory that contains the host's bundled skills.\nLockdown uses the runtime bundle instead."
+        },
+        "inputs": {
+          "$ref": "#/definitions/SkillScanInputs",
+          "description": "Explicit sources instead of runtime configuration and plugin resolution.\nLockdown ignores caller source labels and resolves plugin sources itself."
+        },
+        "additionalPlugins": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/InstalledPlugin",
+            "description": "Installed plugin record from global state, with marketplace, version, install time, enabled state, cache path, and source."
+          },
+          "description": "Session-only plugins, such as directories mounted by the host."
+        },
+        "enabledPlugins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Live user and repository plugin enablement, when the client has a preview."
+        },
+        "teamDefaultEnabledPlugins": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "description": "Supplied soft Team defaults avoid a separate Team lookup.\nExplicit settings and managed policy take precedence."
+        },
+        "enableConfigDiscovery": {
+          "type": "boolean",
+          "description": "Whether to include ambient configuration discovery. Defaults to true."
+        },
+        "enableSkills": {
+          "type": "boolean",
+          "description": "Whether to scan skills. False returns no definitions. Defaults to true."
+        },
+        "ignoredSkillLocations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Explicit excluded locations. An empty list overrides configured exclusions."
+        },
+        "blockUserAndWorkspaceSkills": {
+          "type": "boolean",
+          "description": "Keeps only plugin and builtin sources during skills lockdown."
+        },
+        "useCache": {
+          "type": "boolean",
+          "description": "Whether to reuse parsed definitions. Defaults to true."
+        },
+        "checkSources": {
+          "type": "boolean",
+          "description": "Checks source contents before reading cached definitions."
+        },
+        "checkOnly": {
+          "type": "boolean",
+          "description": "Checks sources without loading definitions or refreshing optional Team defaults.\nDefaults to false."
+        }
+      },
+      "required": [
+        "cwd"
+      ],
+      "additionalProperties": false,
+      "description": "Local discovery options. The runtime owns configuration, parsing, and caches."
+    },
+    "SkillsLoadResult": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/LocalSkillDefinition",
+            "description": "Complete parsed definition for editor previews and inline skill expansion."
+          },
+          "description": "Definitions in canonical precedence order."
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Nonfatal diagnostics for loaded definitions."
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Diagnostics for definitions that could not load."
+        },
+        "configurationWarnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Nonfatal configuration diagnostics from discovery, separate from definition warnings."
+        },
+        "displayCwd": {
+          "type": "string",
+          "description": "Working directory used for relative diagnostic paths."
+        },
+        "cacheGeneration": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Monotonic runtime cache invalidation generation."
+        },
+        "sourcesChanged": {
+          "type": "boolean",
+          "description": "Whether source observation requires a refresh."
+        }
+      },
+      "required": [
+        "skills",
+        "warnings",
+        "errors",
+        "displayCwd",
+        "cacheGeneration",
+        "sourcesChanged"
+      ],
+      "additionalProperties": false,
+      "description": "Parsed definitions and source diagnostics from one canonical runtime load."
     },
     "SkillSource": {
       "type": "string",
@@ -89438,6 +92056,46 @@
         "text"
       ],
       "additionalProperties": false
+    },
+    "SpawnAgentNameValidationReason": {
+      "type": "string",
+      "enum": [
+        "unknown-agent"
+      ],
+      "description": "Reason an agent name cannot be used for spawn.",
+      "x-enumDescriptions": {
+        "unknown-agent": "The name matches no supplied custom agent or builtin."
+      }
+    },
+    "SpawnCwdValidationReason": {
+      "type": "string",
+      "enum": [
+        "cwd-not-found",
+        "cwd-not-directory"
+      ],
+      "description": "Reason a working directory cannot be used for spawn.",
+      "x-enumDescriptions": {
+        "cwd-not-found": "The runtime could not stat the path, including permission errors.",
+        "cwd-not-directory": "Stat succeeded, but the path is not a directory."
+      }
+    },
+    "SpawnValidatableAgent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Agent name."
+        },
+        "id": {
+          "type": "string",
+          "description": "Optional namespaced agent identifier."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "Identifiers of a custom agent available to the caller."
     },
     "StaffLogLevelMigrationStatus": {
       "type": "string",
@@ -94060,7 +96718,7 @@
         "inputTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total input tokens consumed"
+          "description": "Total input tokens consumed, including cache-read and cache-write tokens"
         },
         "outputTokens": {
           "type": "integer",
@@ -94070,12 +96728,12 @@
         "cacheReadTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total tokens read from prompt cache"
+          "description": "Total input tokens read from prompt cache; included in inputTokens"
         },
         "cacheWriteTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total tokens written to prompt cache"
+          "description": "Total input tokens written to prompt cache; included in inputTokens"
         },
         "reasoningTokens": {
           "type": "integer",
@@ -95600,7 +98258,12 @@
         },
         {
           "$ref": "#/definitions/UserToolSessionApprovalExtensionPermissionAccess",
-          "description": "Session-scoped tool-approval rule for an extension's permission-gated capability access, keyed by extension name."
+          "description": "Legacy durable extension approval.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/UserToolSessionApprovalExtensionLaunch",
+          "description": "Reusable launch approval for one source-qualified extension identity."
         },
         {
           "$ref": "#/definitions/UserToolSessionApprovalExtensionEnvAccess",
@@ -95685,6 +98348,27 @@
       "description": "Session-scoped tool-approval rule for an extension's access to sensitive environment variables, keyed by extension name and the exact set of variable names.",
       "title": "UserToolSessionApprovalExtensionEnvAccess"
     },
+    "UserToolSessionApprovalExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Extension launch approval kind"
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the approved extension."
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Reusable launch approval for one source-qualified extension identity.",
+      "title": "UserToolSessionApprovalExtensionLaunch"
+    },
     "UserToolSessionApprovalExtensionManagement": {
       "type": "object",
       "properties": {
@@ -95723,8 +98407,9 @@
         "extensionName"
       ],
       "additionalProperties": false,
-      "description": "Session-scoped tool-approval rule for an extension's permission-gated capability access, keyed by extension name.",
-      "title": "UserToolSessionApprovalExtensionPermissionAccess"
+      "description": "Legacy durable extension approval.",
+      "title": "UserToolSessionApprovalExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "UserToolSessionApprovalMcp": {
       "type": "object",

@@ -597,18 +597,39 @@
           (finally (.countDown release)))))))
 
 (deftest apply-patch-string-override-keeps-original-invocation-arguments
+  (doseq [override [:overrides-built-in-tool? :only-overrides-built-in-tool?]]
+    (with-peer
+      (fn [_ _ owner replies]
+        (let [wrapped {:input "patch text"}
+              reg (cb/register! owner "s" {:tools {:definitions
+                                                   [{:name "apply_patch" override true
+                                                     :parameters {"type" "string"}
+                                                     :handler (fn [input {:keys [arguments]}]
+                                                                (is (= arguments wrapped))
+                                                                input)}]}})]
+          (cb/publish! owner reg (update (tool-event "patch") :data assoc :tool-name "apply_patch" :arguments wrapped))
+          (is (= (take!! replies)
+                 ["session.tools.handlePendingToolCall" {:session-id "s" :request-id "patch" :result "patch text"}])))))))
+
+(deftest extension-launch-approval-scopes
   (with-peer
     (fn [_ _ owner replies]
-      (let [wrapped {:input "patch text"}
-            reg (cb/register! owner "s" {:tools {:definitions
-                                                 [{:name "apply_patch" :overrides-built-in-tool? true
-                                                   :parameters {"type" "string"}
-                                                   :handler (fn [input {:keys [arguments]}]
-                                                              (is (= wrapped arguments))
-                                                              input)}]}})]
-        (cb/publish! owner reg (update (tool-event "patch") :data assoc :tool-name "apply_patch" :arguments wrapped))
-        (is (= ["session.tools.handlePendingToolCall" {:session-id "s" :request-id "patch" :result "patch text"}]
-               (take!! replies)))))))
+      (let [request {:kind "extension-launch" :extension-name "plugin:reviewer"}
+            scope {:kind :extension-launch :extension-name "plugin:reviewer"}
+            reg (cb/register! owner "s" {:permissions
+                                         {:on-request (fn [p _]
+                                                        (is (= p request))
+                                                        {:kind :approve-for-session :approval scope})}})
+            manual (cb/register! owner "manual" {:continue-pending-work? true})
+            respond #(take!! (cb/respond! owner manual :permission
+                                          {:request-id "saved" :result {:kind :approved-for-location
+                                                                        :approval % :location-key "/project"}}))]
+        (cb/publish! owner reg (assoc-in (permission-event "launch") [:data :permission-request] request))
+        (is (= (:result (second (take!! replies))) {:kind "approve-for-session" :approval request}))
+        (is (some? (:error (respond (assoc scope :kind :extension-permission-access)))))
+        (is (= (respond scope) {:ok {:success true}}))
+        (is (= (:result (second (take!! replies)))
+               {:kind "approved-for-location" :approval request :location-key "/project"}))))))
 
 (deftest unregister-cancels-manual-wait-and-removes-pending-rpc
   (with-peer

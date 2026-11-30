@@ -41,9 +41,10 @@ separate substantial context; do direct reads for small changes.
   history out of evergreen docs.
 - Update `doc/index.md` only when navigation or document structure changes.
 - Update `examples/README.md` when the executable example inventory changes.
-- For an unpublished checkout show `:local/root` and one exact runtime
-  classifier. Do not point a 2.x quickstart at a published 1.x JAR or commit.
-  Keep the community version marker in both installation guides; the version task updates it.
+- In `doc/getting-started.md`, show `:local/root`, one exact runtime classifier,
+  and the community version marker that the version task updates. In the README,
+  link to the upstream dependency, `deps.edn`, and this guide instead of repeating
+  release pins. Do not point a 2.x quickstart at a published 1.x JAR or commit.
 - Distinguish the release target, locally verified classifier, CI matrix,
   offline fixture, and authenticated release gate. Do not cite 1.x ADRs,
   certification or benchmark results as evidence for 2.x.
