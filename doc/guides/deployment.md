@@ -105,6 +105,12 @@ namespace. Do not give tools write access to consent files, even through shell
 commands or path aliases. Coordinate writes when provider endpoints or processes
 share backing files.
 
+Memory writes are separate from session files. A local session can set
+`[:state :memory]` to `{:enabled? true :store-memory writer}` (**experimental**).
+Bind `writer` to the authorized store on each create and resume. Your
+application supplies recall; the runtime does not read memories back from
+your store. See the [writer example and cancellation contract](../reference/API.md#application-owned-memory-writes-experimental).
+
 `:base-directory` sets the runtime's session and cache root, not a filesystem
 sandbox. A positive `:session-idle-timeout-seconds` sets the idle cleanup
 policy; it does not replace closing your handles.

@@ -98,6 +98,25 @@
                           :tools (fixture-tools handler)})]
     {:event event :calls @calls :permissions @permissions}))
 
+(def ^:private memory-facts
+  {"approved" "Fixture records use EDN." "denied" "Fixture output uses tabs."
+   "failed" "Fixture examples use dots."})
+
+(defn- memory-turn! [base-url prompt]
+  (let [activity (atom [])
+        store (fn [{:keys [fact session-id]} _]
+                (swap! activity conj [:write fact session-id])
+                (when (= fact (memory-facts "failed"))
+                  (throw (ex-info "fixture-internal-write-error" {}))))
+        consent (fn [{:keys [kind fact]} _]
+                  (swap! activity conj [:consent kind fact])
+                  {:kind (if (and (= kind "memory") (#{(memory-facts "approved") (memory-facts "failed")} fact))
+                           :approve-once :reject)})]
+    (run-turn! base-url prompt {:session-id "fixture-memory" :state {:memory {:enabled? true :store-memory store}}
+                                :tools {:available-tools ["builtin:store_memory" "builtin:vote_memory"]}
+                                :permissions {:on-request consent}})
+    @activity))
+
 (defn- request-id!! [requested turn call-id ticket]
   (let [[data port] (a/alts!! [requested turn] :priority true)]
     (when-not (= port requested)
@@ -186,6 +205,7 @@
                                   "budget" (budgeted-turns! base-url prompt)
                                   "tool" (tool-turn! base-url prompt)
                                   "replace-tools" (replace-tool-turns! base-url prompt)
+                                  "memory" (memory-turn! base-url prompt)
                                   "manual-resume" (manual-resume-turn! base-url prompt)
                                   "continue-permission" (continue-permission! base-url prompt))))
      (finally (shutdown-agents)))))
@@ -262,6 +282,31 @@
     (is (= event ["Initial." "Lookup confirmed." "Removed."]))
     (is (= (mapv (fn [request] (mapv #(get-in % [:function :name]) (:tools request))) requests)
            [["initial"] [tool-name] [tool-name] []]))))
+
+(deftest ^:native native-memory-writes-require-runtime-validation-and-consent
+  (let [requests-tool
+        (fn [history]
+          (if-let [id (get ["approved" "invalid" "failed" "denied"] (dec (count history)))]
+            [[{:role "assistant"
+               :tool_calls [{:index 0 :id id :type "function"
+                             :function {:name "store_memory"
+                                        :arguments (json/write-str
+                                                    (cond-> {:subject "fixture format" :citations "fixture.edn:1"
+                                                             :reason "It selects the fixture reader."}
+                                                      (memory-facts id) (assoc :fact (memory-facts id))))}}]}]
+             "tool_calls"]
+            [[{:role "assistant" :content "Finished."}] "stop"]))
+        {:keys [event requests]} (fixture/exercise-turn! ["-m" "github.copilot-sdk.native-offline-test" "memory"] requests-tool)
+        results (into {} (comp (filter #(= "tool" (:role %))) (map (juxt :tool_call_id :content)))
+                      (:messages (last requests)))]
+    (is (= (mapv #(get-in % [:function :name]) (:tools (first requests))) ["store_memory"]))
+    (is (= event [[:consent "memory" (memory-facts "approved")] [:write (memory-facts "approved") "fixture-memory"]
+                  [:consent "memory" (memory-facts "failed")] [:write (memory-facts "failed") "fixture-memory"]
+                  [:consent "memory" (memory-facts "denied")]]))
+    (is (str/includes? (get results "invalid" "") "fact: Required"))
+    (is (= (select-keys results ["approved" "failed"])
+           {"approved" "Memory stored successfully."
+            "failed" "Unable to store memory because the memory store reported an error."}))))
 
 (deftest ^:native native-offline-handlerless-resume-permission
   (let [{:keys [event]} (fixture/exercise-turn!

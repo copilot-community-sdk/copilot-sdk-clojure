@@ -98,6 +98,96 @@
 (defn- try-open [c options]
   (future (try (sdk/open-session!! c options) (catch Exception e e))))
 
+(defn- memory-request [id sid]
+  {:id id :method "memoryStore.store"
+   :params {:sessionId sid :subject "fixture format" :fact "The fixture uses EDN."
+            :reason "It selects the reader." :citations "fixture.edn:1"}})
+
+(deftest memory-writes-are-bound-before-open-and-rebound-only-by-the-owner
+  (let [calls (atom [])
+        writer (fn [owner] (fn [{:keys [session-id]} _] (swap! calls conj [owner session-id])))]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [write! #(send! (memory-request "write" %))
+              open! (fn [sid resume? store]
+                      (let [opts (if store {:state {:memory {:enabled? true :store-memory store}}} {})
+                            f (future (if resume? (sdk/resume-session!! c sid opts)
+                                          (sdk/open-session!! c (assoc opts :session-id sid))))
+                            request (next!)]
+                        (write! sid)
+                        (let [reply (next!)]
+                          (is (= (:id reply) "write"))
+                          (if store (is (= (select-keys reply [:result :error]) {:result nil}))
+                              (is (some? (:error reply)))))
+                        (reply! request {:sessionId sid})
+                        (bounded f)))
+              detach! (fn [s]
+                        (let [f (future (sdk/close!! s)) detach (next!)]
+                          (reply! detach {:success true})
+                          (write! (sdk/session-id s))
+                          (is (some? (:error (next!))))
+                          (bounded f)))]
+          (let [first (open! "one" false (writer :first))]
+            (open! "two" false (writer :second))
+            (detach! first)
+            (detach! (open! "one" true (writer :resumed)))
+            (open! "one" true nil)
+            (write! "two")
+            (is (= (select-keys (next!) [:result :error]) {:result nil}))
+            (is (= @calls [[:first "one"] [:second "two"] [:resumed "one"] [:second "two"]]))))))))
+
+(deftest memory-cancellation-targets-one-rpc-and-detach-revokes-the-rest
+  (let [started (a/chan 2)
+        store (fn [_ {:keys [cancel-ch]}]
+                (let [commit (promise)]
+                  (a/>!! started [cancel-ch commit])
+                  commit))]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [opening (try-open c {:session-id "writes" :state {:memory {:enabled? true :store-memory store}}})
+              _ (reply! (next!) {:sessionId "writes"})
+              session (bounded opening)
+              write! (fn [id]
+                       (send! (memory-request id "writes"))
+                       (let [timeout (a/timeout 3000) [call port] (a/alts!! [started timeout])]
+                         (when-not (= port started) (throw (ex-info "Writer did not start" {})))
+                         call))
+              [cancelled abandoned] (write! 7)
+              [live commit] (write! "7")]
+          (send! {:method "$/cancelRequest" :params {:id 7}})
+          (is (= (select-keys (next!) [:id :error]) {:id 7 :error {:code -32800 :message "Memory store call cancelled"}}))
+          (is (= (a/alts!! [cancelled] :default :open) [nil cancelled]))
+          (deliver abandoned :too-late)
+          (deliver commit 1)
+          (is (= (select-keys (next!) [:id :result :error]) {:id "7" :result nil}))
+          (is (= (first (a/alts!! [live] :default :open)) :open))
+          (let [[signal _] (write! "retired")
+                closing (future (sdk/close!! session))
+                detach (next!)]
+            (is (= (:method detach) "session.detach"))
+            (reply! detach {:success true})
+            (is (some? (:error (next!))))
+            (is (= (a/alts!! [signal] :default :open) [nil signal]))
+            (bounded closing)))))))
+
+(deftest a-memory-write-cannot-outlive-its-client-or-a-refused-open
+  (doseq [end [:refused-open :shutdown]]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [entered (promise)
+              store (fn [_ {:keys [cancel-ch]}] (deliver entered cancel-ch) (a/chan))
+              open (try-open c {:session-id "writer" :state {:memory {:enabled? true :store-memory store}}})
+              create (next!)]
+          (when (= end :shutdown) (reply! create {:sessionId "writer"}) (bounded open))
+          (send! (memory-request 1 "writer"))
+          (let [ch (bounded entered)]
+            (if (= end :shutdown)
+              (sdk/force-close!! c)
+              (do (send! {:id (:id create) :error {:code -32000 :message "Open refused"}})
+                  (is (instance? Exception (bounded open)))
+                  (is (some? (:error (next!))))))
+            (is (= (a/alts!! [ch (a/timeout 3000)]) [nil ch]) end)))))))
+
 (deftest cloud-create-reconciles-early-decisions-before-ordered-delivery
   (with-runtime {}
     (fn [c send! next! reply!]
@@ -1430,6 +1520,46 @@
       (is (= (:method listing) "session.list"))
       (reply! listing {:sessions [{:sessionId id}]})))
   (next!))
+
+(deftest retirement-signals-the-writer-before-cleanup-or-the-delete-reply
+  (doseq [method ["session.detach" "session.delete"]]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [release (a/chan) started (promise) checked (promise) commits (atom [])
+              store (fn [{:keys [subject]} {:keys [cancel-ch]}]
+                      (if (= "prior" subject)
+                        (swap! commits conj :prior)
+                        (do (deliver started true)
+                            (a/go (a/<! release)
+                                  (let [[_ port] (a/alts! [cancel-ch] :default :open)]
+                                    (when-not (= port cancel-ch) (swap! commits conj :late)))
+                                  (deliver checked true)))))
+              opening (try-open c {:session-id "writer" :state {:memory {:enabled? true :store-memory store}}})
+              _ (reply! (next!) {:sessionId "writer"})
+              session (bounded opening)
+              write! #(send! (assoc-in (memory-request % "writer") [:params :subject] %))]
+          (try
+            (write! "prior")
+            (is (= (select-keys (next!) [:id :result]) {:id "prior" :result nil}))
+            (write! "pending")
+            (bounded started)
+            (let [detach? (= method "session.detach")
+                  closing (future (if detach? (sdk/close!! session) (sdk/delete-session!! c "writer")))
+                  request (next-release! next! reply! method "writer")]
+              (locking c
+                (if detach? (reply! request {:success true})
+                    (send! {:method "session.lifecycle" :params {:sessionId "writer" :type "session.deleted"}}))
+                (write! "probe")
+                (loop []
+                  (let [r (next!)]
+                    (is (some? (:error r)))
+                    (when-not (= "probe" (:id r)) (recur))))
+                (a/close! release)
+                (bounded checked)
+                (is (= @commits [:prior]) method))
+              (when-not detach? (reply! request {:success true}))
+              (bounded closing))
+            (finally (a/close! release))))))))
 
 (deftest cloud-create-cannot-replay-across-failure-or-reuse
   (with-runtime {}
@@ -3597,6 +3727,45 @@
             (is (= (@store "/last") "saved"))))
         (is (= (ex-message (bounded closing)) "Runtime did not detach the session"))
         (is (not (contains? @(.-lifecycle s) :reverse-token)))))))
+
+(deftest stalled-memory-writes-leave-capacity-for-attached-sessions
+  (let [entered (java.util.concurrent.CountDownLatch. 2) release (promise) interrupted (promise) commit (a/promise-chan)
+        provider (memory-fs/provider (atom {"/" nil}))
+        store (fn [{:keys [subject]} _]
+                (.countDown entered)
+                (if (= subject "slow")
+                  (try @release (catch InterruptedException _ (deliver interrupted true) @release))
+                  commit))
+        busy {:error {:code -32603 :message "Memory store callback failed"}}]
+    (with-runtime (assoc fs-options :resolve-session-fs-provider (constantly provider))
+      (fn [c send! next! reply!]
+        (let [write! #(send! (assoc-in (memory-request % "A") [:params :subject] %))
+              exists! #(send! {:id % :method "sessionFs.exists" :params {:sessionId % :path "/"}})
+              replies #(into {} (map (juxt :id (fn [r] (select-keys r [:error :result])))) (repeatedly % next!))]
+          (try
+            (doseq [[sid state] [["A" {:memory {:enabled? true :store-memory store}}] ["B" {}]]]
+              (let [opening (try-open c {:session-id sid :state (assoc state :create-session-fs-provider provider)})]
+                (reply! (next!) {:sessionId sid})
+                (bounded opening)))
+            (write! "slow")
+            (write! "pending")
+            (is (.await entered 3 java.util.concurrent.TimeUnit/SECONDS))
+            (write! "third")
+            (write! "fourth")
+            (exists! "detached")
+            (exists! "B")
+            (is (= (replies 4) {"third" busy "fourth" busy "B" {:result {:exists true}}
+                                "detached" {:error {:code -32000 :message "Session filesystem resolver is busy"}}}))
+            (send! {:method "$/cancelRequest" :params {:id "slow"}})
+            (is (= (get-in (next!) [:error :code]) -32800))
+            (is (true? (bounded interrupted)))
+            (write! "still-full")
+            (is (= (replies 1) {"still-full" busy}))
+            (a/>!! commit 1)
+            (is (= (replies 1) {"pending" {:result nil}}))
+            (exists! "detached")
+            (is (= (replies 1) {"detached" {:result {:exists true}}}))
+            (finally (deliver release true) (a/close! commit))))))))
 
 (deftest detached-filesystem-admission-preserves-attached-io-and-ends-at-shutdown
   (let [entered (java.util.concurrent.CountDownLatch. 2)

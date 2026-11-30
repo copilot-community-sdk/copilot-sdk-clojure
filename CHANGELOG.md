@@ -3,9 +3,11 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
-### Added (v2.0.4 sync)
-- Experimental `copilot.sdk/set-tools!` replaces the tools a client supplies
-  to an open session without changing its allowlist or permission settings.
+### Added (experimental v2.0.4 APIs)
+- `copilot.sdk/set-tools!` replaces the tools this client supplies to an open
+  session. It does not change the allowlist or permission policy.
+- Local sessions can write approved memories through `[:state :memory :store-memory]`.
+  The application owns the store and recall; supply the writer again on resume.
 
 ### Changed (v2.0.4 sync)
 - Use the [Microsoft Copilot SDK 2.0.4 runtime classifier](https://repo.maven.apache.org/maven2/com/microsoft/copilot-sdk-runtime/2.0.4/)

@@ -57,6 +57,86 @@
 
 (s/def ::opaque-units nat-int?)
 
+(def ^:private memory {:subject "fixture format" :fact "The fixture uses EDN."
+                       :citations "fixture.edn:1" :reason "It selects the fixture reader."})
+
+(deftest memory-writers-see-only-the-public-fields-and-fail-privately
+  (let [received (atom [])
+        store (fn [item options]
+                (swap! received conj [item (set (keys options))])
+                (a/go (ex-info "private fixture failure" item)))]
+    (with-session {:state {:memory {:enabled? true :store-memory store}}}
+      (fn [_ _ _ request!]
+        (is (= (:error (request! "memoryStore.store" (assoc memory :scope "ignored")))
+               {:code -32603 :message "Memory store callback failed"}))
+        (is (some? (:error (request! "memoryStore.store" (dissoc memory :citations)))))
+        (is (= @received [[(assoc memory :session-id "s") #{:cancel-ch}]]))))))
+
+(deftest retiring-an-old-generation-does-not-cancel-its-successor
+  (with-session {}
+    (fn [owner old _ request!]
+      (let [entered (promise) committed (promise)
+            store (fn [_ {:keys [cancel-ch]}] (deliver entered cancel-ch) committed)]
+        (reverse/unregister! owner old)
+        (reverse/register! owner "s" nil {:state {:memory {:enabled? true :store-memory store}}})
+        (let [reply (future (request! "memoryStore.store" memory))
+              signal (deref entered 3000 nil)]
+          (reverse/retire-generation! owner "s" (:retired? old))
+          (is (and signal (= (first (a/alts!! [signal] :default :open)) :open)))
+          (deliver committed 1)
+          (is (= (select-keys (deref reply 3000 nil) [:result :error]) {:result nil})))))))
+
+(deftest a-write-completed-after-its-deadline-is-not-acknowledged
+  (let [until (java.util.concurrent.atomic.AtomicLong.)
+        signal (promise)
+        store (fn [_ {:keys [cancel-ch]}]
+                (deliver signal cancel-ch)
+                (.set until (dec (System/nanoTime)))
+                1)]
+    (with-session {:state {:memory {:enabled? true :store-memory store}}}
+      (fn [_ _ _ request!]
+        (with-redefs-fn {#'reverse/deadline (fn [seconds]
+                                             (is (= seconds 60))
+                                             (.set until (+ (System/nanoTime) 60000000000))
+                                             until)}
+          #(is (= (get-in (request! "memoryStore.store" memory) [:error :code]) -32800)))
+        (let [ch (deref signal 3000 nil)]
+          (is (and ch (= [nil ch] (a/alts!! [ch] :default :open)))))))))
+
+(deftest cancelling-a-queued-write-frees-its-slot-without-a-worker
+  (let [{:keys [conn ->client <-client]} (peer/open-connection {:request-handler-threads 1 :request-handler-queue-size 1})
+        owner (reverse/open! conn {})
+        entered (promise) release (promise) calls (atom [])
+        store (fn [{:keys [subject]} _] (swap! calls conj subject))
+        read! #(let [f (future (peer/read-framed <-client))]
+                 (try (deref f 3000 nil) (finally (future-cancel f))))
+        hook! #(peer/write-framed! ->client {:jsonrpc "2.0" :id % :method "hooks.invoke"
+                                             :params {:sessionId "s" :hookType "agentStop" :input {}}})
+        write! #(peer/write-framed! ->client {:jsonrpc "2.0" :id % :method "memoryStore.store"
+                                              :params (assoc memory :sessionId "s" :subject %)})
+        cancel! #(peer/write-framed! ->client {:jsonrpc "2.0" :method "$/cancelRequest" :params {:id %}})]
+    (try
+      (reverse/register! owner "s" nil {:state {:memory {:enabled? true :store-memory store}}
+                                        :hooks {:handlers {:on-agent-stop (fn [_ _] (deliver entered true) @release nil)}}})
+      (hook! "running")
+      (is (true? (deref entered 3000 false)))
+      (write! "queued")
+      (write! "excess")
+      (is (= (:error (read!)) {:code -32603 :message "Memory store callback failed"}))
+      (cancel! "queued")
+      (let [r (read!)] (is (= [(:id r) (get-in r [:error :code])] ["queued" -32800])))
+      (hook! "next")
+      (deliver release true)
+      (is (= (mapv #(select-keys % [:id :result]) [(read!) (read!)])
+             [{:id "running" :result {}} {:id "next" :result {}}]))
+      (is (empty? @calls))
+      (finally
+        (deliver release true)
+        (reverse/close! owner)
+        (protocol/disconnect conn)
+        (.close ^java.io.OutputStream ->client)
+        (.close ^java.io.InputStream <-client)))))
+
 (deftest framed-hooks
   (let [seen (atom nil)
         opaque {"kebab-key" 1 "kebabKey" 2 "Vendor/MIXED_Key" [nil]}
@@ -309,11 +389,11 @@
         (wire "excess" "unknown" {})
         (let [rejected (deref (future (peer/read-framed <-client)) 3000 nil)]
           (is (= [(:id rejected) (get-in rejected [:error :data :code])] ["excess" "request_handler_saturated"])))
-        (is (contains? @(:prompts reg) "r"))
+        (is (contains? @(:calls reg) "r"))
         (is (zero? (.availablePermits ^java.util.concurrent.Semaphore (:human-slots owner))))
         (protocol/disconnect conn)
         (is (= (.availablePermits ^java.util.concurrent.Semaphore (:human-slots owner)) 1))
-        (is (empty? @(:prompts reg)))
+        (is (empty? @(:calls reg)))
         (is (empty? @calls)))
       (finally
         (deliver proceed true)

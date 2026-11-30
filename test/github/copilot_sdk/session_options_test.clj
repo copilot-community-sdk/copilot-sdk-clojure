@@ -189,6 +189,22 @@
         (is (= (get idle "interaction") {"requestUserInput" false "requestElicitation" false
                                          "requestExitPlanMode" false "requestAutoModeSwitch" false}))))))
 
+(deftest experimental-memory-writer-is-local-to-create-and-resume
+  (let [store (fn [_ _] (throw (AssertionError. "Called while building options")))
+        opts {:state {:memory {:enabled? true :store-memory store}}}]
+    (doseq [resume? [false true]]
+      (let [build #(open-params resume? coding %)]
+        (is (= (get (wire (build opts)) "state") {"memory" {"enabled" true} "hasMemoryStore" true}))
+        (doseq [enabled? [false true]]
+          (is (= (get (build {:state {:memory {:enabled? enabled?}}}) "state") {"memory" {"enabled" enabled?}})))
+        (doseq [[memory field] [[{:store-memory store} :enabled?]
+                                [{:enabled? false :store-memory store} :store-memory]
+                                [{:enabled? true :store-memory nil} :store-memory]
+                                [{:enabled? true :store-memory identity} :store-memory]]]
+          (is (= (error-path #(build {:state {:memory memory}})) [:state :memory field])))))
+    (is (nil? (options/open-options-patch coding opts)))
+    (is (= (error-path #(options/create-params coding (assoc opts :cloud {}))) [:state :memory :store-memory]))))
+
 (deftest empty-mode-is-two-distinct-requests
   (let [opts (merge no-tools {:system-message {:mode :append :content "notes"}
                               :state {:enable-cross-session-store? true}

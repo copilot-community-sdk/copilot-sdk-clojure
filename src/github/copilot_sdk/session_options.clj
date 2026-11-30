@@ -322,7 +322,9 @@
          :servers ["servers" mcp-servers] :disabled-servers ["disabledServers" strings] :on-auth-request [nil callback]}
    :state {:create-session-fs-provider [nil (scalar #(or (fn? %) (map? %))
                                                     "expected a filesystem provider or factory")]
-           :memory ["memory" (object {:enabled? ["enabled" bool]} [:enabled?])]
+           :memory ["memory" (object {:enabled? ["enabled" bool]
+                                      :store-memory [nil (scalar #(s/valid? ::specs/store-memory %) "expected a two-argument memory writer")]}
+                                     [:enabled?])]
            :infinite-sessions ["infiniteSessions" (object {:enabled? ["enabled" bool]
                                                            :background-compaction-threshold ["backgroundCompactionThreshold" fraction]
                                                            :buffer-exhaustion-threshold ["bufferExhaustionThreshold" fraction]})]
@@ -378,16 +380,20 @@
 (defn- open-params [contract client-options options]
   (let [isolated? (empty-mode? client-options)
         encoded (contract [] options)
-        auto-recovery? (get-in options [:interaction :auto-mode-recovery?])]
+        auto-recovery? (get-in options [:interaction :auto-mode-recovery?])
+        memory (get-in options [:state :memory])]
     (when (and auto-recovery? (not (get-in encoded ["interaction" "requestAutoModeSwitch"])))
       (invalid! [:interaction :auto-mode-recovery?] "requires :on-auto-mode-switch-request"))
     (when (and (get-in options [:github :token-provider]) (contains? (:github options) :token))
       (invalid! [:github :token-provider] "cannot combine with :token"))
     (when (and (contains? options :cloud) (contains? options :name))
       (invalid! [:name] "only local sessions support a name at creation"))
+    (when (and (:store-memory memory) (or (not (:enabled? memory)) (:cloud options)))
+      (invalid! [:state :memory :store-memory] "requires enabled memory and a local session"))
     (when (and isolated? (not (contains? (:tools options) :available-tools)))
       (invalid! [:tools :available-tools] ":empty mode requires an explicit allowlist; use [] for no tools"))
     (cond-> (merge-with merge open-defaults (when isolated? empty-defaults) encoded)
+      (:store-memory memory) (assoc-in ["state" "hasMemoryStore"] true)
       auto-recovery? (assoc-in ["interaction" "requestAutoModeRecovery"] true)
       isolated? (update "systemMessage" empty-system-message))))
 

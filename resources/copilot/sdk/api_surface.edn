@@ -585,6 +585,8 @@
   :copilot.sdk.specs/session-log
   :copilot.sdk.specs/session-state-path
   :copilot.sdk.specs/skip-large-output-processing?
+  :copilot.sdk.specs/store-memory
+  :copilot.sdk.specs/stored-memory
   :copilot.sdk.specs/structured-message
   :copilot.sdk.specs/text-result-for-llm
   :copilot.sdk.specs/tool-references

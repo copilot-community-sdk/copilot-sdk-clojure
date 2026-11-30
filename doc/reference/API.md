@@ -535,7 +535,7 @@ the saved conversation.
 | `:system-message` | Map with `:mode` `:append`, `:replace`, or `:customize`; `:replace` requires `:content`. | `:empty` removes the environment-context prompt section by default. |
 | `:filesystem`, `:git`, `:instructions`, `:skills`, `:plugins` | Group filesystem roots, Git access, instruction or skill discovery, and plugin directories. | Grant discovery access deliberately. No separate runtime process isolates what you grant. |
 | `:policy` | `:allowed-models` vector; `:managed-settings` map; managed-model policy options. | Set permissions and allowed models for the application rather than relying on a prompt. |
-| `:state` | `:infinite-sessions` with `:enabled?` and optional compaction thresholds; memory, storage, and session filesystem options. | Closing a session does not delete its persisted history. |
+| `:state` | `:infinite-sessions` with `:enabled?` and optional compaction thresholds; memory, storage, and session filesystem options. `[:memory :store-memory]` is an [experimental local-session callback](#application-owned-memory-writes-experimental). | Closing a session does not delete its persisted history. Omit the writer for built-in memory behavior. |
 | `:suppress-resume-event?`, `:allow-transcript-recovery?`, `:continue-pending-work?` | Resume-only booleans. | Omit to leave the runtime behavior unchanged. |
 
 For `:system-message` customization, look up section identifiers and descriptions
@@ -1002,6 +1002,49 @@ the extra uses a string key. An invalid value fails that hook, not unrelated
 requests on the client. Register only the hooks your application
 handles. A subscription observes events and cannot change a hook decision.
 
+### Application-owned memory writes (experimental)
+
+```clojure
+(require '[copilot.sdk :as copilot])
+
+(defn remember-fixture!! [client session-options records]
+  (let [memory {:enabled? true :store-memory (fn [item _] (swap! records conj item))}]
+    (copilot/with-session [s client (assoc-in session-options [:state :memory] memory)]
+      (copilot/send-and-wait!! s "Remember that the fixture uses EDN. Source: fixture.edn:1."))))
+```
+
+`records` is an application-owned atom containing a set for this example.
+Bind it to the authorized caller before opening the session. Keep the session's
+model and permission settings. In `:empty` mode, include `"builtin:store_memory"`
+in `[:tools :available-tools]`. The runtime validates the memory, filters secrets
+and requests approval; registering a writer does not grant permission.
+
+The writer receives `[memory {:keys [cancel-ch]}]`. The memory has five string
+fields: `:session-id`, `:subject`, `:fact`, `:citations`, and `:reason`.
+The session ID identifies the conversation, not the user. Return only after
+the write finishes, or return a channel, future or promise that completes
+after the write. A synchronous exception or a failed future fails the tool
+call. A channel producer must deliver its exception as a value: the first
+value or an empty close completes the call, and an empty close means success.
+Other return values are ignored. The SDK does not log the memory or exception,
+retry the write, or fall back to another store.
+
+Memory writes and detached session filesystem requests share two slots per
+client. If both are occupied, a new write fails without waiting or calling
+the writer. A writer that blocks an SDK worker despite cancellation keeps its
+slot until it returns. This leaves workers for hooks and attached filesystem I/O.
+
+The read-only `cancel-ch` closes if the runtime cancels, the 60-second
+deadline expires, or the owner disconnects. A confirmed detach or deletion
+closes the old writer's signal before session cleanup. Stop pending I/O,
+including work started on your own executor. Cancellation cannot undo a write
+already committed; design for repeated tool calls. This option requires
+`:enabled? true` and a local session. Supply the
+writer again on resume; omission restores normal runtime behavior. While set,
+only the main agent can store memories. The runtime does not recall memories
+or offer `vote_memory`; the application owns recall, retention and access.
+See the [write ownership decision](../adr/2026-11-29-application-owned-memory.md).
+
 ### Session filesystem
 
 Run the [session filesystem example](../../examples/session_filesystem.clj):
@@ -1056,8 +1099,9 @@ during detach. A request already routed to that provider never switches to
 the resolver. New requests can use the resolver after detach is acknowledged.
 During graceful client close the resolver remains available for the
 runtime's final writes, until the shutdown acknowledgment or connection close.
-Force-close also revokes it. At most two detached requests per client share
-the existing callback workers; excess requests fail without calling the resolver.
+Force-close also revokes it. Detached requests share two slots per client with
+experimental [memory writes](#application-owned-memory-writes-experimental);
+excess requests fail without calling the resolver.
 Lookup and I/O share one 60-second deadline. Code that ignores interruption
 keeps its slot until it returns, even after timeout. Use bounded, interruptible I/O.
 

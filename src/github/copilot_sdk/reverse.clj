@@ -4,7 +4,9 @@
   bounded application pools. Neither runs on the reader or go dispatch."
   (:require [clojure.core.async :as a]
             [clojure.core.async.impl.protocols :as ap]
+            [clojure.spec.alpha :as s]
             [clojure.string :as str]
+            [copilot.sdk.specs :as specs]
             [github.copilot-sdk.callback-scope :as scope]
             [github.copilot-sdk.channels :as channels]
             [github.copilot-sdk.credentials :as credentials]
@@ -63,16 +65,20 @@
   (when-not (and (active? owner reg) (not (some-> prompt :ch ap/closed?)))
     (throw (inactive))))
 
-(defn- signal []
+(defn- signal [cancelled-reply]
   (let [ch (a/chan)
         port (reify ap/ReadPort
                (take! [_ handler] (channels/take-dispatched! ch handler)))]
-    {:ch ch :port port}))
+    {:ch ch :port port :task (volatile! nil) :cancelled-reply cancelled-reply}))
 
-(defn- cancel-prompt! [{:keys [ch task]}]
+(defn- cancel-call! [{:keys [ch task]}]
   (a/close! ch)
   (when-let [^CompletableFuture waiting @task]
     (.completeExceptionally waiting (inactive))))
+
+(defn- cancel-calls! [reg]
+  (doseq [call (vals @(:calls reg))] (cancel-call! call))
+  (reset! (:calls reg) {}))
 
 (defn- reserve! [^Semaphore slots pool]
   (when (.tryAcquire slots) {:slots slots :pool pool :permit (atom :protocol)}))
@@ -147,6 +153,17 @@
                  :else v)]
     (if (instance? Throwable result) (throw result) result)))
 
+(def ^:private memory-failure {:error {:code -32603 :message "Memory store callback failed"}})
+(def ^:private memory-cancelled {:error {:code -32800 :message "Memory store call cancelled"}})
+
+(defn- store-memory [reg params signal]
+  (let [memory (assoc (select-keys params [:subject :fact :citations :reason]) :session-id @(:id reg))]
+    (if (s/valid? ::specs/stored-memory memory)
+      (try (call (:store-memory reg) memory {:cancel-ch (:port signal)})
+           {:result nil}
+           (catch Throwable _ memory-failure))
+      memory-failure)))
+
 (defn- call-interaction [method f args]
   ;; Only application exceptions mean "no hook output" or "keep the section".
   (if (#{"hooks.invoke" "systemMessage.transform"} method)
@@ -179,8 +196,12 @@
 
 (defn retire-generation! [{:keys [registry] :as owner} id retired?]
   (locking registry
-    (let [route (get-in @registry [:cleanup id])
+    (let [session (get-in @registry [:sessions id])
+          route (get-in @registry [:cleanup id])
           cleanup (when (identical? retired? (:retired? route)) route)]
+      ;; Publish cancellation before the retirement flag; caller-side cleanup
+      ;; can wait for observers or an outstanding delete reply.
+      (when (and session (identical? retired? (:retired? session))) (cancel-calls! session))
       (with-reply-revocation owner
         (vreset! retired? true)
         (when cleanup (swap! registry update :cleanup dissoc id)))
@@ -201,8 +222,7 @@
                                       (identical? reg (get-in r [:credentials credential-id]))
                                       (update :credentials dissoc credential-id)))))))
       (when-let [provider (get-in reg [:cleanup :provider])] (deliver provider nil))
-      (doseq [prompt (vals @(:prompts reg))] (cancel-prompt! prompt))
-      (reset! (:prompts reg) {})
+      (cancel-calls! reg)
       (cancel-jobs! reg)))
   nil)
 
@@ -242,7 +262,8 @@
         id-slot (volatile! id)
         retired? (volatile! false)
         reg (cond-> {:id id-slot :retired? retired? :credential credential :callbacks (interaction/callbacks opts)
-                     :jobs (atom {}) :prompts (atom {})}
+                     :store-memory (get-in opts [:state :memory :store-memory])
+                     :jobs (atom {}) :calls (atom {})}
               (or source end-hook)
               (assoc :cleanup (cond-> {:id id-slot :retired? retired? :jobs (atom {})}
                                 source (assoc :provider (promise))
@@ -296,24 +317,26 @@
 (defn- release-reservation! [{:keys [registry]} reg id reservation]
   (when reservation
     (locking registry
-      (when (and (:ch reservation) (identical? reservation (get @(:prompts reg) id)))
-        (swap! (:prompts reg) dissoc id))
+      (when (and (:ch reservation) (identical? reservation (get @(:calls reg) id)))
+        (swap! (:calls reg) dissoc id))
       (release-side! reservation :protocol))))
 
-(defn- offer-reply! [{:keys [registry reply-barrier] :as owner} reg id shell-prompt reply offer!]
+(defn- offer-reply! [{:keys [registry reply-barrier] :as owner} reg id call reply offer!]
   (let [lock (.readLock ^ReentrantReadWriteLock reply-barrier)
         offer (fn []
                 (.lock lock)
                 (try
+                  (when (and (:until call) (not (pos? (- (:until call) (System/nanoTime)))))
+                    (cancel-call! call))
                   (offer! (cond
                             (not (active? owner reg)) {:error {:code -32001 :message "Reverse registration is not active"}}
-                            (and shell-prompt (or (not (identical? shell-prompt (get @(:prompts reg) id)))
-                                                  (ap/closed? (:ch shell-prompt)))) {:result interaction/shell-cancel}
+                            (and call (or (not (identical? call (get @(:calls reg) id)))
+                                          (ap/closed? (:ch call)))) (:cancelled-reply call)
                             :else reply))
                   (finally (.unlock lock))))]
-    (if shell-prompt
+    (if call
       (locking registry
-        (try (offer) (finally (release-reservation! owner reg id shell-prompt))))
+        (try (offer) (finally (release-reservation! owner reg id call))))
       (offer))))
 
 (defn- run-ui! [owner {:keys [schedule run!] :as reg} id until]
@@ -340,13 +363,14 @@
                        {:result nil}))
         (finally (reset! available? false))))))
 
-(defn- prepare [{:keys [registry human-slots human-pool pool] :as owner}
+(defn- prepare [{:keys [registry storage-slots human-slots human-pool pool] :as owner}
                 method {:keys [request-id session-id registration-id hook-type] :as params}]
   (locking registry
     (let [routes @registry
           session (get-in routes [:sessions session-id])
           cleanup (get-in routes [:cleanup session-id])
           end-hook (some-> cleanup :end-hook deref)
+          store? (= method "memoryStore.store")
           reg (cond
                 (fs/method->op method) (if (:provider cleanup) cleanup (:fs-resolver routes))
                 (and (= method "hooks.invoke") (= hook-type "sessionEnd") end-hook)
@@ -355,43 +379,48 @@
                 (= method "uiThread.run") (:ui routes)
                 ;; A named route is needed for storage I/O before the factory
                 ;; returns. That does not make its application decisions ready.
-                (and (interaction/method-names method) (:provider cleanup))
+                (and (or store? (interaction/method-names method)) (:provider cleanup))
                 (when (initialized-storage? session) session)
                 :else session)
           shell? (= method "shellAuthentication.request")
           existing (when (and reg (or shell? (= method "shellAuthentication.cancel")))
-                     (get @(:prompts reg) request-id))
+                     (get @(:calls reg) request-id))
           handler-key (human-handlers method)
           eligible? (and handler-key (active? owner reg) (get-in reg [:callbacks :interaction handler-key])
                          (or (not shell?) (and (not existing) (interaction/shell-request? params))))
+          writer? (and store? (:store-memory reg) (active? owner reg))
+          resolve? (and (:resolve-provider reg) (s/valid? ::specs/session-id session-id))
           reservation (cond
-                        (:resolve-provider reg) (reserve! (:slots reg) pool)
+                        (or writer? resolve?) (when-let [r (reserve! storage-slots pool)]
+                                                (cond-> r writer? (merge (signal memory-cancelled) {:until (deadline 60)})))
                         eligible? (when-let [r (reserve! human-slots human-pool)]
-                                    (cond-> r shell? (merge (signal) {:task (volatile! nil)}))))]
-      (when (and shell? reservation) (swap! (:prompts reg) assoc request-id reservation))
+                                    (cond-> r shell? (merge (signal {:result interaction/shell-cancel})))))
+          call-id (if store? (:ch reservation) request-id)]
+      (when (:ch reservation) (swap! (:calls reg) assoc call-id reservation))
       ;; Cancellation cannot queue behind the prompt it must wake. Ingress
       ;; order also prevents a delayed cancel from aborting a reused request ID.
       (when (and (= method "shellAuthentication.cancel") existing)
-        (cancel-prompt! existing))
-      (cond-> {:params [reg params reservation (deadline (if (and eligible? reservation) 300 60))
-                        (and eligible? (nil? reservation))]}
-        reg (assoc :offer-reply! #(offer-reply! owner reg request-id (when shell? reservation) %1 %2))
-        reservation (assoc :release! #(release-reservation! owner reg request-id reservation))))))
+        (cancel-call! existing))
+      (cond-> (cond
+                (and store? (nil? reservation)) memory-failure
+                (and (:resolve-provider reg) (not resolve?)) {:error {:code -32602 :message "Expected a nonblank session ID"}}
+                (and resolve? (nil? reservation)) {:error {:code -32000 :message "Session filesystem resolver is busy"}}
+                :else {:params [reg params reservation (or (:until reservation) (deadline (if (and eligible? reservation) 300 60)))
+                                (and eligible? (nil? reservation))]})
+        reg (assoc :offer-reply! #(offer-reply! owner reg call-id (when (:ch reservation) reservation) %1 %2))
+        (and store? reservation) (assoc :cancel! #(locking registry
+                                                    (when (get @(:calls reg) call-id) (cancel-call! reservation))))
+        reservation (assoc :release! #(release-reservation! owner reg call-id reservation))))))
 
 (defn- resolved-filesystem! [owner {:keys [resolve-provider] :as reg} reservation until op {:keys [session-id] :as params}]
-  (cond
-    (or (not (string? session-id)) (str/blank? session-id))
-    {:error {:code -32602 :message "Expected a nonblank session ID"}}
-    (nil? reservation) {:error {:code -32000 :message "Session filesystem resolver is busy"}}
-    :else
-    (let [caps (get-in owner [:fs-config :capabilities])]
-      (run-job! owner reg until reservation :filesystem
-                (fn []
-                  (let [provider (scope/invoke (:conn owner) nil :factory #(resolve-provider session-id))]
-                    (fs/validate-provider caps provider)
-                    (check-live! owner reg reservation)
-                    (check-deadline! until)
-                    (fs/handle call provider caps op params)))))))
+  (let [caps (get-in owner [:fs-config :capabilities])]
+    (run-job! owner reg until reservation :filesystem
+              (fn []
+                (let [provider (scope/invoke (:conn owner) nil :factory #(resolve-provider session-id))]
+                  (fs/validate-provider caps provider)
+                  (check-live! owner reg reservation)
+                  (check-deadline! until)
+                  (fs/handle call provider caps op params))))))
 
 (defn- handle [{:keys [fs-config] :as owner} method [reg params reservation until surplus?]]
   (let [op (fs/method->op method)
@@ -402,6 +431,8 @@
                   (= "uiThread.run" method)
                   (run-ui! owner reg (:action-id params) until)
                   (= "shellAuthentication.cancel" method) {:result {}}
+                  (= "memoryStore.store" method)
+                  (run-job! owner reg until reservation :reverse #(store-memory reg params reservation))
                   surplus? (unavailable method)
                   (and shell? (nil? prompt)) {:result interaction/shell-cancel}
                   (and op (nil? fs-config)) {:error {:code -32601 :message "Method not found"}}
@@ -430,17 +461,20 @@
                   :else {:error {:code -32601 :message "Method not found"}})
                 (catch InterruptedException t (throw t))
                 (catch Throwable t
-                  (if (or shell? (and prompt (or (instance? RejectedExecutionException t)
+                  (cond
+                    (= method "memoryStore.store") memory-failure
+                    (or shell? (and prompt (or (instance? RejectedExecutionException t)
                                                  (instance? TimeoutException t))))
                     (unavailable method)
+                    :else
                     {:error (cond
                               (= -32001 (::code (ex-data t))) {:code -32001 :message "Reverse registration is not active"}
                               (instance? RejectedExecutionException t) {:code -32000 :message "Reverse callback queue full"}
                               (instance? TimeoutException t) {:code -32000 :message "Reverse callback timed out"}
                               :else {:code -32603 :message "Reverse callback failed"})}))
                 (finally
-                  ;; Only shell prompts retain an ID through the outgoing offer.
-                  (when (and reservation (not shell?))
+                  ;; Cancellable calls keep their registration through the outgoing offer.
+                  (when (and reservation (not (:ch reservation)))
                     (release-side! reservation :protocol))))
         out (a/chan 1)]
     (a/offer! out reply)
@@ -476,8 +510,8 @@
 
 (defn open!
   "Install the sole reverse boundary before connect. Short callbacks have 4
-  workers, 32 queue slots and 60 seconds. At most 2 requests without a session
-  provider can use them for filesystem lookup and I/O. User input, plan exit, auto-mode and
+  workers, 32 queue slots and 60 seconds. Memory writes and detached filesystem
+  requests share at most 2 of those workers. User input, plan exit, auto-mode and
   shell prompts share at most 4 reservations and a 5-minute deadline. Only
   reserved work enters the bounded handoff queue. Reserve a protocol worker
   for other requests, except in a single-worker test connection.
@@ -493,12 +527,13 @@
          available (max 1 (dec (.getMaximumPoolSize ^ThreadPoolExecutor (:request-executor conn))))
          human-limit (min 4 available)
          resolver (when-let [resolve-provider (:resolve-session-fs-provider opts)]
-                    {:resolve-provider resolve-provider :slots (Semaphore. (min 2 available)) :jobs (atom {})})
+                    {:resolve-provider resolve-provider :jobs (atom {})})
          registry (atom {:sessions {} :credentials {} :ui ui :fs-resolver resolver})
          base {:registry registry :client-open? client-open? :reply-barrier (:reply-barrier conn)
                :pool (worker-pool 4 (ArrayBlockingQueue. 32) "copilot-native-reverse")
                :human-pool (worker-pool human-limit (ArrayBlockingQueue. human-limit) "copilot-native-prompt")
                :interrupts (interruption/owner (+ 4 human-limit))
+               :storage-slots (Semaphore. (min 2 available))
                :human-slots (Semaphore. human-limit) :fs-config (:session-fs opts) :conn conn}
          owner (assoc base :handler (partial handle base))
          lost (a/chan)]
