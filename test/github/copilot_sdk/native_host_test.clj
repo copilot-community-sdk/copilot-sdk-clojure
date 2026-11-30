@@ -52,7 +52,7 @@
                          "GH_ENTERPRISE_TOKEN" "GITHUB_ENTERPRISE_TOKEN" "GITHUB_COPILOT_API_TOKEN"
                          "COPILOT_CONNECTION_TOKEN" "COPILOT_HOME" "COPILOT_CACHE_HOME"]
                         (repeat "synthetic-service-value"))
-        cfg #(#'host/host-config % (assoc ambient "LANG" "C"))
+        cfg #(#'host/host-config % (assoc ambient "GITHUB_COPILOT_INTEGRATION_ID" "fixture-agent"))
         token "test-placeholder"
         {:keys [argv env]} (cfg {:mode :empty :base-directory "scratch"
                                  :github {:token token}
@@ -67,7 +67,7 @@
     (let [fs {:initial-cwd "/" :session-state-path "/s" :conventions "posix"}
           virtual (cfg {:mode :empty :session-fs fs})]
       (is (= ["--no-auto-login"] (:argv virtual)))
-      (is (= {"LANG" "C" "COPILOT_DISABLE_KEYTAR" "1"} (:env virtual)))
+      (is (= {"GITHUB_COPILOT_INTEGRATION_ID" "fixture-agent" "COPILOT_DISABLE_KEYTAR" "1"} (:env virtual)))
       (is (= [] (:argv (cfg {:mode :empty :session-fs fs :github {:use-logged-in-user? true}})))))
     (is (= {} (select-keys env (keys (dissoc ambient "COPILOT_SDK_AUTH_TOKEN"
                                              "COPILOT_HOME" "COPILOT_CACHE_HOME")))))

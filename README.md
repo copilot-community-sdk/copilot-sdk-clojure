@@ -34,20 +34,12 @@ The application code is short:
 ;; => "The capital of Japan is Tokyo."
 ```
 
-This personal demo opts in to your signed-in account on the client. For a
-shared service that uses GitHub-backed models, omit `[:github :token]` on
-the `:empty` client and leave `[:github :use-logged-in-user?]` off. Pass the
-intended user's [token or token provider](./doc/reference/API.md#session-options)
-in the session options on both create and resume.
-
-`:empty` requires an isolated **session** storage location and an explicit
-session tool allowlist; `[]` means no tools. The storage root does not confine
-all native process writes; see [deployment limits](./doc/getting-started.md#add-the-sdk-to-another-application).
-`query-once!!` owns one client and session, waits for this prompt's text,
-and closes both. For a follow-up, use `h/query!!` on an open session.
-Use `copilot.sdk/send-and-wait!!` for the full event or `copilot.sdk/start-turn!`
-for a result channel. These are alternatives, not steps. Closing a session
-detaches the handle; it does not erase history.
+This personal demo opts in to your signed-in account and gives the model no
+tools. `query-once!!` waits for text and closes both handles. To ask follow-ups,
+[keep the conversation open](./doc/getting-started.md#keep-the-conversation-open).
+For a [shared service](./doc/guides/deployment.md#serve-multiple-users), keep one
+`:empty` client, check session ownership, and supply each user's current credential
+on session create and resume. The storage root is not a filesystem sandbox.
 
 ## Install and migrate
 

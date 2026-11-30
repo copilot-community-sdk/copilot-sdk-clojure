@@ -48,9 +48,15 @@ All notable changes to this project will be documented in this file. This change
   both owners; `with-subscription` scopes only session observation. See the
   [migration guide](doc/guides/native-2x.md).
 - Clarified when to use client or session GitHub credentials and how a shared
-  service must check session ownership before resuming saved history.
+  service must check session ownership before resuming saved history. The
+  [shared-client recipe](doc/guides/deployment.md#serve-multiple-users) shows
+  that check on resume and delete and explains how to isolate remembered
+  approvals and transcripts in application-owned storage.
 
 ### Changed (examples)
+- [Getting started](doc/getting-started.md#keep-the-conversation-open) shows
+  how to keep a terminal conversation open until `exit` or end of input.
+  `query-streaming` now prints deltas and final text with one `query-once!!`.
 - Each runnable example is a short, standalone script: a no-argument `-main`
   that uses only the public SDK namespaces and keeps its session state in the
   git-ignored `target/copilot-demo`. Examples no longer take prompt arguments

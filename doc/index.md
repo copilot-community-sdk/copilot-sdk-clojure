@@ -4,7 +4,8 @@ Use the native Clojure SDK to run Copilot inside your JVM.
 
 | Task | Guide |
 |---|---|
-| Configure a platform dependency and send a model request | [Getting started](getting-started.md) |
+| Send one question, then read follow-ups from the terminal | [Getting started](getting-started.md) |
+| Share a client and resume only the caller's conversations | [Serve multiple users](guides/deployment.md#serve-multiple-users) |
 | Update a CLI-based application | [Migration from 1.x](guides/native-2x.md) |
 | Choose an operation, handle errors, and release resources | [Public API](reference/API.md) |
 | Run the demos | Use `./run-all-examples.sh --live` for the portable live suite, or `./run-all-examples.sh` for offline smoke tests. Add a demo name to run just one. See `examples/README.md`. |
