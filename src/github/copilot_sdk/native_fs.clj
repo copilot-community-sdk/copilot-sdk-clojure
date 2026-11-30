@@ -1,6 +1,6 @@
 (ns ^:no-doc github.copilot-sdk.native-fs
-  "SessionFs provider validation and wire operations. Protocol 4, runtime 1.0.116:
-  microsoft/copilot-sdk@5671812ecd4ce58ee040e9a41d98da2f849c8095,
+  "SessionFs provider validation and wire operations. Protocol 4, runtime 1.0.117:
+  microsoft/copilot-sdk@b37e9a311f9fb6a7c31a568af13369ea059aa3e9,
   nodejs/src/sessionFsProvider.ts and client.ts. No operation uses host files."
   (:require [clojure.spec.alpha :as s]
             [copilot.sdk.specs :as specs]
@@ -20,6 +20,13 @@
            "conventions" (:conventions config)}
     (contains? config :capabilities)
     (assoc "capabilities" (update-keys (:capabilities config) capability-names))))
+
+(defn client-params [{:keys [session-fs resolve-session-fs-provider] :as opts}]
+  (when (and (contains? opts :resolve-session-fs-provider)
+             (not (and session-fs (s/valid? ::specs/resolve-session-fs-provider resolve-session-fs-provider))))
+    (throw (ex-info ":resolve-session-fs-provider requires :session-fs and a function of one session ID"
+                    {:path [:resolve-session-fs-provider]})))
+  (when (contains? opts :session-fs) (provider-params session-fs)))
 
 (def method->op
   {"sessionFs.readFile" :read-file "sessionFs.writeFile" :write-file "sessionFs.appendFile" :append-file

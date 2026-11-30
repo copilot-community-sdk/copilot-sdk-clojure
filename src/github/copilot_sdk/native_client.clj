@@ -19,7 +19,7 @@
             [github.copilot-sdk.util :as util])
   (:import [java.lang AutoCloseable]
            [java.time Instant]
-           [java.util UUID]
+           [java.util ArrayDeque UUID]
            [java.util.concurrent CompletableFuture TimeUnit]
            [java.util.concurrent.atomic AtomicInteger]))
 
@@ -198,9 +198,13 @@
         s (get @sessions session-id)]
     (cond
       (and (session? s) (not @(:token (.-registration ^Session s))))
-      (let [receipt (callbacks/track-decision! (.-registration ^Session s) event)]
+      (let [reg (.-registration ^Session s)
+            receipt (callbacks/track-decision! reg event)]
         (.incrementAndGet (.-publications ^Session s))
         (cond-> (assoc msg ::session s ::turn-cursor (turn/admission-cursor (.-turns ^Session s)))
+          ;; The router can publish this call after the reader accepts a later replacement.
+          (= "external_tool.requested" (:type event))
+          (assoc ::tools (callbacks/capture-tool (.-callbacks (.-client ^Session s)) reg (get-in event [:data :tool-name])))
           receipt (assoc ::decision-receipt receipt)))
 
       (and (string? session-id)
@@ -252,7 +256,7 @@
 
 (defn- route! [^Client client]
   (a/go-loop []
-    (if-let [{:keys [method params] captured ::session held ::events cursor ::turn-cursor receipt ::decision-receipt}
+    (if-let [{:keys [method params] captured ::session held ::events cursor ::turn-cursor receipt ::decision-receipt tools ::tools}
              (a/<! (rpc/notifications (.-connection client)))]
       (do
         (case method
@@ -281,7 +285,7 @@
                         (callbacks/publish-held! (.-callbacks client) (.-registration s) held))
                     (let [event (turn/normalize-event (:event params))]
                       (update-capabilities! s event)
-                      (when-let [[delivery] (callbacks/publish! (.-callbacks client) (.-registration s) event)]
+                      (when-let [[delivery] (callbacks/publish! (.-callbacks client) (.-registration s) event tools)]
                         (turn/publish! (.-turns s) event delivery cursor))))))
               (catch Exception e
                 (callbacks/fail! (.-callbacks client) (.-registration s) e))
@@ -299,13 +303,23 @@
        (try (.isAbsolute (.toPath (java.io.File. ^String path)))
             (catch java.nio.file.InvalidPathException _ false))))
 
+(defn- oauth-app-value? [s]
+  ;; Node validates with ECMAScript trim(), but sends the original string.
+  (and (string? s) (not (re-matches #"[\s\p{Z}\uFEFF]*" s))))
+
 (defn- client-settings [opts]
   (let [model-options (:models opts)
         plugins (:plugins opts)
         trace (get-in opts [:observability :on-get-trace-context])
         info-keys {:application-name "editorName" :application-version "editorVersion"
                    :integration-name "extensionName" :integration-version "extensionVersion"}
-        info (:client-info opts)]
+        info (:client-info opts)
+        oauth (when (map? (:github opts)) (select-keys (:github opts) [:client-id :client-secret]))]
+    (when (seq oauth)
+      (when-not (oauth-app-value? (:client-id oauth))
+        (throw (ex-info "GitHub OAuth requires a nonblank client ID" {:path [:github :client-id]})))
+      (when (and (contains? oauth :client-secret) (not (oauth-app-value? (:client-secret oauth))))
+        (throw (ex-info "GitHub OAuth client secret must be nonblank" {:path [:github :client-secret]}))))
     (when (and (contains? opts :models)
                (not (and (map? model-options) (every? #{:on-list} (keys model-options))
                          (or (not (contains? model-options :on-list)) (fn? (:on-list model-options))))))
@@ -324,17 +338,21 @@
         (let [paths (:builtin-directories plugins)]
           (when-not (and (vector? paths) (every? absolute-path? paths))
             (throw (ex-info "Expected a vector of absolute host paths" {:path [:plugins :builtin-directories]}))))))
-    {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins)
+    {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins :resolve-session-fs-provider)
+             (seq oauth) (update :github dissoc :client-id :client-secret)
              (some? trace) (update :observability dissoc :on-get-trace-context))
-     :identity (into {} (keep (fn [[k v]] (when (seq v) [(info-keys k) v]))) info)}))
+     :connect (let [identity (into {} (keep (fn [[k v]] (when (seq v) [(info-keys k) v]))) info)]
+                (cond-> {}
+                  (seq identity) (assoc "clientInfo" identity)
+                  (seq oauth) (assoc "githubClientId" (:client-id oauth))
+                  (contains? oauth :client-secret) (assoc "githubClientSecret" (:client-secret oauth))))}))
 
 (defn open-client! [opts]
   (when-not (spec/valid? ::specs/client-options opts)
     (throw (ex-info "Expected keyword client options with :mode :empty or :coding-agent"
                     {:type :invalid-client-options})))
-  (let [{:keys [identity] host-opts :host} (client-settings opts)
-        fs-config (:session-fs opts)
-        fs-params (when (contains? opts :session-fs) (fs/provider-params fs-config))
+  (let [{:keys [connect] host-opts :host} (client-settings opts)
+        fs-params (fs/client-params opts)
         rollback (volatile! [])]
     (try
       (let [{:keys [in out close! configure-ui! run-ui-action!]} (host/open! host-opts)
@@ -362,7 +380,7 @@
             discover (discovery/open! conn opts)
             _ (vswap! rollback conj #(discovery/close! discover))
             _ (configure-ui! (boolean (:run-on-ui-thread opts)))
-            hello (rpc/send-request! conn "connect" (if (seq identity) {"clientInfo" identity} {}) 10000)
+            hello (rpc/send-request! conn "connect" connect 10000)
             v (:protocol-version hello)]
         (when-not (= v 4)
           (throw (ex-info "Native runtime does not speak SDK protocol 4"
@@ -370,7 +388,7 @@
         (let [paths (get-in opts [:plugins :builtin-directories])]
           (when (seq paths)
             (rpc/send-request! conn "plugins.builtin.set" {:paths paths} 10000)))
-        (when fs-config
+        (when fs-params
           (when-not (true? (:success (rpc/send-request! conn "sessionFs.setProvider" fs-params 10000)))
             (throw (ex-info "Runtime did not register the session filesystem" {:type :session-fs-rejected}))))
         (let [client (Client. conn (select-keys opts [:mode :base-directory]) owner reverse-owner discover lifecycle sessions held close-host)]
@@ -528,34 +546,44 @@
     (when (pos? (.get (.-publications s)))
       (.join (.orTimeout (.-published s) 10 TimeUnit/SECONDS)))))
 
+(def ^:private shutdown-detach-limit 16)
+
 (defn- detach-for-shutdown! [^Client c entries forced]
   (let [conn (.-connection c)
         deadline (a/timeout 10000)
+        ready (ArrayDeque.)
         pending (volatile! {})
         errors (volatile! [])
-        detach (fn [id entry]
+        detach (fn [[id _ entry :as work]]
                  (let [check! #(cond (ap/closed? forced) (throw (ex-info "Force close interrupted graceful shutdown"
                                                                          {:type :graceful-close-interrupted}))
                                      (ap/closed? deadline) (throw (ex-info "Session detach deadline expired" {:session-id id})))
                        reply (rpc/send-request conn "session.detach" {:session-id id}
                                                (assoc (release-opts c (:reverse-token entry)) :check-admission! check!))]
-                   (vswap! pending assoc reply [id :detach entry])))]
-    ;; Only this closing thread admits detaches. A failed delete lookup becomes
-    ;; eligible as soon as its own transition settles, not when a prior ACK arrives.
+                   (vswap! pending assoc reply work)))]
+    ;; Joined transitions are already in progress. Only detaches submitted by
+    ;; this closing thread use a slot in the outgoing request window.
     (try
       (doseq [[id _ {:keys [status done] :as entry}] entries]
         (cond
-          (= status :open) (detach id entry)
+          (= status :open) (.add ready [id :detach entry])
           done (vswap! pending assoc done [id status entry])
           (satisfies? ap/ReadPort entry) (vswap! pending assoc entry [id nil nil])))
-      (loop []
-        (when (seq @pending)
+      (loop [slots shutdown-detach-limit]
+        (cond
+          (and (pos? slots) (.peek ready) (not (ap/closed? forced)) (not (ap/closed? deadline)))
+          ;; Keep the entry for end-hook cleanup if admission throws.
+          (do (detach (.peek ready))
+              (.remove ready)
+              (recur (dec slots)))
+
+          (or (.peek ready) (seq @pending))
           (let [[outcome port] (a/alts!! (into (vec (keys @pending)) [deadline forced]) :priority true)]
             (cond
               (= port forced)
               (throw (ex-info "Force close interrupted graceful shutdown" {:type :graceful-close-interrupted}))
               (= port deadline)
-              (if-let [[id] (some #(when (= :detach (second %)) %) (vals @pending))]
+              (if-let [[id] (or (some #(when (= :detach (second %)) %) (vals @pending)) (.peek ready))]
                 (throw (ex-info "Session detach deadline expired" {:session-id id}))
                 (throw (ex-info "Timed out waiting for lifecycle transition" {:type :lifecycle-timeout})))
               :else
@@ -566,16 +594,16 @@
                     (check-release! "session.detach" id outcome)
                     (do (check-transition! outcome)
                         (when (and (= kind :deleting) (:delete-not-submitted? outcome))
-                          (detach id entry))))
+                          (.add ready [id :detach entry]))))
                   (catch Exception e (vswap! errors conj e)))
-                (recur))))))
+                (recur (cond-> slots (= kind :detach) inc)))))))
       (catch InterruptedException e
         (.interrupt (Thread/currentThread))
         (vswap! errors conj e))
       (catch Exception e (vswap! errors conj e))
       (finally
-        (doseq [[ch [_ kind entry]] @pending]
-          (when (= kind :detach) (rpc/cancel-request! conn ch))
+        (doseq [[ch [_ kind]] @pending :when (= kind :detach)] (rpc/cancel-request! conn ch))
+        (doseq [[_ _ entry] (concat (vals @pending) ready)]
           (reverse/retire-end-hook! (.-reverseOwner c) (:reverse-token entry)))))
     (when-let [failure (combined-failure @errors)] (throw failure))))
 
@@ -848,6 +876,7 @@
                                          (turn/close! turns cause))
                                        events (some? (get-in config [:state :create-session-fs-provider])))
               s (Session. client id turns reg (atom {:status :opening :reverse-token token :done done
+                                                     :tool-updates (java.util.ArrayDeque.)
                                                      :config-directory (:config-directory config)})
                           (AtomicInteger.) (CompletableFuture.))]
           (swap! (.-sessions client) assoc id s)
@@ -1221,17 +1250,27 @@
                    (a/close! retired)
                    (when-let [cancel (:cancel! @raw)] (cancel)))})))
 
-(defn- submit [^Session s method params timeout-ms opts trace?]
+(defn- submit [^Session s method params timeout-ms opts trace? & [previous-tool-update]]
   (let [c (.-client s)
         owner (.-discovery c)
-        enqueue (fn [headers]
-                  (let [conn (live-connection s)
-                        opts (session-admission c s opts)
-                        params (if (seq headers) (merge headers params) params)]
-                    (if timeout-ms
-                      {:reply (rpc/send-request-with-timeout conn method params timeout-ms opts)}
-                      (let [ch (rpc/send-request conn method params opts)]
-                        {:reply ch :cancel! #(rpc/cancel-request! conn ch)}))))]
+        send (fn [headers]
+               (let [conn (live-connection s)
+                     opts (session-admission c s opts)
+                     params (if (seq headers) (merge headers params) params)]
+                 (if timeout-ms
+                   {:reply (rpc/send-request-with-timeout conn method params timeout-ms opts)}
+                   (let [ch (rpc/send-request conn method params opts)]
+                     {:reply ch :cancel! #(rpc/cancel-request! conn ch)}))))
+        ;; Take the trace reservation now. Do not hold it while waiting for another replacement.
+        enqueue (if-not previous-tool-update
+                  send
+                  (fn [headers]
+                    (if (ap/closed? previous-tool-update)
+                      (send headers)
+                      {:reply (a/go
+                                (a/<! previous-tool-update)
+                                (try (a/<! (:reply (locking c (check-reservation! s) (send headers))))
+                                     (catch Exception e e)))})))]
     (locking c
       ;; Turns and forms already entered this generation before building their wire parameters.
       (when (:request-owner opts) (check-reservation! s))
@@ -1247,8 +1286,8 @@
 (defn- submit-turn [^Session s message admission]
   (let [request (submit s "session.sendAndWait" (options/send-params (.-id s) message) nil
                         (assoc admission :request-owner (:token (.-registration s))) true)]
-    (if-let [receipt (callbacks/current-observer-receipt (:token (.-registration s)))]
-      (assoc request :observer-delivery receipt)
+    (if-let [observer (scope/current-observer (.-connection (.-client s)))]
+      (assoc request :observer-scope observer)
       request)))
 
 (defn- operation [method f project]
@@ -1540,6 +1579,39 @@
   (let [method "session.model.switchTo"]
     (operation method #(session-request s method (options/model-switch-params (.-id s) model tuning)
                                         60000 {}) (constantly nil))))
+
+(defn- ordered-tool-request [^Session s method params opts]
+  (let [c (.-client s)]
+    (locking c
+      (live-connection s)
+      (let [^java.util.ArrayDeque queue (:tool-updates @(.-lifecycle s))]
+        (when (>= (.size queue) 64)
+          (throw (ex-info "Too many pending tool replacements" {:type :tool-update-capacity :limit 64})))
+        (let [previous (.peekLast queue)
+              reply (:reply (submit s method params nil opts false previous))
+              done (a/chan)]
+          (.addLast queue done)
+          (a/go
+            ;; Even a local refusal must release its successors in order.
+            (when previous (a/<! previous))
+            (try (a/<! reply)
+                 (finally
+                   (locking c (.removeFirst queue))
+                   (a/close! done)))))))))
+
+(defn set-tools! [^Session s definitions]
+  (let [method "session.tools.set" failure (volatile! nil)]
+    (operation
+     method
+     (fn []
+       (let [reg (.-registration s)
+             params (options/set-tools-params (.-id s) definitions)
+             tools (callbacks/tool-handlers definitions)
+             accept! (fn [_]
+                       (try (callbacks/replace-tools! (.-callbacks (.-client s)) reg tools)
+                            (catch Exception e (vreset! failure e))))]
+         (ordered-tool-request s method params {:request-owner (:token reg) :on-response-inline accept!})))
+     (fn [_] (when-let [cause @failure] (throw cause))))))
 
 (defn subscribe [^Session s]
   (live-connection s)

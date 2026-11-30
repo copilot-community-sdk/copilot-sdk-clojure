@@ -34,24 +34,21 @@ The application code is short:
 ;; => "The capital of Japan is Tokyo."
 ```
 
-Choose the mode, storage, and credentials explicitly. `:empty` requires an
-isolated **session** storage location and an explicit session tool allowlist;
-`[]` means no tools. The storage root does not confine all native process
-writes; see [deployment limits](./doc/getting-started.md#add-the-sdk-to-another-application).
-`query-once!!` owns one client and session, waits for this prompt's text,
-and closes both. For a follow-up, use `h/query!!` on an open session.
-Use `copilot.sdk/send-and-wait!!` for the full event or `copilot.sdk/start-turn!`
-for a result channel. These are alternatives, not steps. Closing a session
-detaches the handle; it does not erase history.
+This personal demo opts in to your signed-in account and gives the model no
+tools. `query-once!!` waits for text and closes both handles. To ask follow-ups,
+[keep the conversation open](./doc/getting-started.md#keep-the-conversation-open).
+For a [shared service](./doc/guides/deployment.md#serve-multiple-users), keep one
+`:empty` client, check session ownership, and supply each user's current credential
+on session create and resume. The storage root is not a filesystem sandbox.
 
 ## Install and migrate
 
-Community SDK version in this checkout: `2.0.3.0-SNAPSHOT`. A checkout version
-does not establish that the artifact is available from Maven Central.
-Use the checkout as a [local dependency](./doc/getting-started.md). Add the
-matching `com.microsoft/copilot-sdk-runtime` platform classifier, version
-`2.0.3`. The pinned runtime is `1.0.116`, SDK protocol `4`. `bb jar` builds
-the community SDK locally without bundling the platform binary or publishing.
+Use this checkout as a local dependency. Add **one** platform JAR from the
+[upstream runtime dependency](https://central.sonatype.com/artifact/com.microsoft/copilot-sdk-runtime).
+Use the version in the matching native alias in [`deps.edn`](./deps.edn),
+not the latest Maven version. [Getting started](./doc/getting-started.md#add-the-sdk-to-another-application)
+has a copyable example. `bb jar` builds the community SDK without bundling
+the platform binary or publishing it.
 
 | I want to… | Start here |
 |---|---|
@@ -59,11 +56,11 @@ the community SDK locally without bundling the platform binary or publishing.
 | Port a 1.x application or check a deployment constraint | [Migration from 1.x](./doc/guides/native-2x.md) |
 | Look up operations, option maps, or event behavior | [API reference](./doc/reference/API.md) |
 | Run a live model demo or a credential-free smoke test | [Executable examples](./examples/README.md) |
-| Understand the in-process boundary | [Native runtime decision](./doc/adr/2026-11-24-native-only-runtime.md) |
+| Choose where sessions run and where tools act | [Deployment patterns](./doc/guides/deployment.md) |
 | Verify the JAR from another JVM before release | [Candidate and release checks](./PUBLISHING.md) |
 
 The compatibility target is the **stable in-process** surface of the
-[upstream Node.js SDK at 2.0.3](https://github.com/microsoft/copilot-sdk/tree/5671812ecd4ce58ee040e9a41d98da2f849c8095/nodejs),
+[upstream Node.js SDK](https://github.com/microsoft/copilot-sdk) for that release,
 not every generated RPC or experimental extension. In-process hosting is not
 a security sandbox: a Rust panic terminates the host JVM. If you need a
 separate CLI process, TCP, or a parent extension host, keep using the

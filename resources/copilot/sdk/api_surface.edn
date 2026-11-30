@@ -359,6 +359,21 @@
     :copilot.sdk.instrument/result-channel
     :fn
     nil)},
+  copilot.sdk/set-tools!
+  {:kind :fn,
+   :arglists ([session definitions]),
+   :fdef
+   (clojure.spec.alpha/fspec
+    :args
+    (clojure.spec.alpha/cat
+     :session
+     :copilot.sdk.instrument/session
+     :definitions
+     clojure.core/any?)
+    :ret
+    :copilot.sdk.instrument/result-channel
+    :fn
+    nil)},
   copilot.sdk/start-turn!
   {:kind :fn,
    :arglists ([session message]),
@@ -558,8 +573,10 @@
   :copilot.sdk.specs/json-scalar
   :copilot.sdk.specs/json-value
   :copilot.sdk.specs/log-level
+  :copilot.sdk.specs/max-tool-turns
   :copilot.sdk.specs/mcp-call-tool-result
   :copilot.sdk.specs/non-blank-string
+  :copilot.sdk.specs/resolve-session-fs-provider
   :copilot.sdk.specs/result-type
   :copilot.sdk.specs/session-fs
   :copilot.sdk.specs/session-fs-provider
@@ -568,6 +585,8 @@
   :copilot.sdk.specs/session-log
   :copilot.sdk.specs/session-state-path
   :copilot.sdk.specs/skip-large-output-processing?
+  :copilot.sdk.specs/store-memory
+  :copilot.sdk.specs/stored-memory
   :copilot.sdk.specs/structured-message
   :copilot.sdk.specs/text-result-for-llm
   :copilot.sdk.specs/tool-references

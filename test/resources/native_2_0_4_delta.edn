@@ -1,0 +1,57 @@
+{:baseline "native_2_0_3_delta.edn"
+ :tag "v2.0.4" :snapshot-tag "sdk-snapshot/v2.0.4" :commit "b37e9a311f9fb6a7c31a568af13369ea059aa3e9"
+ ;; The public tags identify the mirror commit. Its release trailer identifies the build inputs.
+ :release {"sdkVersion" "2.0.4" "sourceSha" "8d28cbed42053a7cc5dd083d912a8fef57165733"
+           "runtimeVersion" "1.0.117" "channel" "latest" "promotion" true}
+ :schema-archive {:asset "github-copilot-1.0.117-linux-x64.tgz"
+                  :sha256 "08028767179c283df82d1ca8b0eb8004e6ac8ea9e9a5d2b9b82d52dd7b9b837e"
+                  :manifest "https://github.com/github/copilot-cli/releases/download/v1.0.117/SHA256SUMS.txt"}
+ :protocol 4
+ :event-source-blob "e7158d066a0a1c83b64926dd5e0ee15103e8ba4e"
+ :added-root-types
+ {:experimental #{SessionLifecycleMode ToolExposure}
+  :generated-only
+  #{AgentsValidateSpawnAgentNameRequest AgentsValidateSpawnAgentNameResult AgentsValidateSpawnCwdRequest
+    AgentsValidateSpawnCwdResult ContentFilterMode FilterMapping FolderTrustAddTrustedParams InstalledPlugin
+    InstalledPluginSource InstalledPluginSourceGitHub InstalledPluginSourceLocal InstalledPluginSourceUrl
+    LocalSkillDefinition LocalSkillDefinitionList LocalSkillDefinitionSource ManagedExtensionSource McpConfigAddRequest
+    McpConfigRemoveRequest McpDiscoverPluginServersRequest McpSafeForTelemetry McpSafeForTelemetryFields
+    McpServerAuthConfig McpServerAuthConfigRedirectPort McpServerConfig McpServerConfigDeferTools McpServerConfigHttp
+    McpServerConfigHttpOauthGrantType McpServerConfigHttpType McpServerConfigStdio McpServerConfigStdioType
+    McpServersConfig ModelContextTierOption ModelSelectionPolicyEntry PermissionsFolderTrustAddTrustedResult
+    PermissionsNotifyPromptShownResult PluginDirectoryMetadata PluginsScanDirectoriesRequest PluginsScanDirectoriesResult
+    SessionModelGetSelectionPolicyResult SessionNameMatch SessionPermissionsNotifyPendingPromptShownRequest
+    SessionsFindByNameRequest SessionsFindByNameResult SkillScanInputs SkillScanSource SkillsCacheGeneration
+    SkillsDiscoverRequest SkillsGetDiscoveryPathsRequest SkillsLoadRequest SkillsLoadResult SpawnAgentNameValidationReason
+    SpawnCwdValidationReason SpawnValidatableAgent}}
+ :removed-root-types {:generated-only #{AuthLoginIdentity AuthLoginIdentityList AuthLoginListRequest}}
+ :added-option-fields
+ {ClientGitHubOptions {clientId :stable clientSecret :stable}
+  CopilotClientOptions {resolveSessionFsProvider :stable sessionHandoff :experimental}
+  SessionExecutionOptions {maxToolTurns :stable}
+  CustomAgentConfig {maxToolTurns :stable}
+  MessageOptions {maxToolTurns :stable}
+  Tool {onlyOverridesBuiltInTool :stable exposure :experimental}
+  SessionOptionsBase {sessionLifecycleMode :experimental}}
+ :added-event-fields {StartData {maxToolTurns :stable} ResumeData {maxToolTurns :stable}
+                      AssistantTurnStartData {toolTurnBudget :internal} FusionAttribution {turnId :experimental}
+                      PermissionAssistedApproval {userFeedbackUpload :experimental}}
+ :permission-unions {PermissionDecisionApproveForSessionApproval PermissionDecisionApproveForSessionApprovalExtensionLaunch
+                     PermissionDecisionApproveForLocationApproval PermissionDecisionApproveForLocationApprovalExtensionLaunch
+                     PermissionRequest PermissionRequestExtensionLaunch
+                     PermissionPromptRequest PermissionPromptRequestExtensionLaunch
+                     UserToolSessionApproval UserToolSessionApprovalExtensionLaunch}
+ :behavior
+ {:turns "validateMaxToolTurns: optional uint32 on session create/resume, custom agents and each send or sendAndWait. Zero permits no primary model call. No per-send override on immediate steering. Do not send open settings to options.update."
+  :tools "Ordinary override can register a tool with no built-in match; onlyOverridesBuiltInTool ignores that tool. Both flags select the same string-schema apply_patch input adapter. The live setTools method remains experimental."
+  :oauth "ClientGitHubOptions: a nonblank ID alone or with a nonblank secret; preserve supplied spelling. Send only on connect, not as host environment, startup args or session credentials."
+  :permission "PermissionRequestResult and the public event union replace extension-permission-access with extension-launch. Current requests can omit capabilities. New decisions name the source-qualified extension; historical data and separate environment-variable consent are not new grants."
+  :storage "CopilotClientOptions.resolveSessionFsProvider requires sessionFs. The attached session provider wins; otherwise the client resolves by exact session ID per filesystem request. Create and resume still require their own provider. See reverse/resolved-filesystem!, native-client-test/detached-filesystem-requests-require-fresh-authorized-providers and native-cloud-test/detached-filesystem-admission-preserves-attached-io-and-ends-at-shutdown."
+  :shutdown "The Node client now starts session detaches concurrently within one deadline. Clojure already submits independent detaches before waiting: native-client/detach-for-shutdown! and native-client-test/graceful-client-shutdown-shares-in-flight-detaches."
+  :events "The Node SessionEvent union is unchanged. Input token counts include cache reads and writes. The runtime can report resumable subagents; neither that field nor the experimental Fusion/feedback payloads add a new operation."
+  :experimental "ToolExposure aliases experimental ProtocolExternalToolExposure. SessionLifecycleMode has experimental backing; sessionHandoff has an explicitly experimental callback. Keep them out of stable options."
+  :generated "RPC examples for spawn validation, find-by-name, model selection/refinement, prompt notifications, folder trust, plugins, skills and MCP do not add high-level methods. The extension manifest is a wire asset. Removed login types were generated-only."
+  :internal "Runtime and generated-host services are not a new C API requirement. Host UI callbacks for foreground selection are outside this SDK's native session operations; hook modifiedArgs is ignored when the decision is ask."
+  :language-specific "Node Koffi, Bazel/pnpm, positional constructors in other languages, and their transport adapters do not alter the Clojure API."
+  :transport "Public extension/join, workflow, tool-set, installation and Node FFI modules are unchanged. No parent extension, subprocess or TCP transport."
+  :tests "Neither public snapshot includes nodejs/test. Python test_event_forward_compatibility.py and test_client.py corroborate event and shutdown behavior; Clojure behavior is tested with framed peers and the Maven classifier."}}

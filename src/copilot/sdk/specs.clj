@@ -18,6 +18,7 @@
 (s/def ::structured-message
   (s/and keyword-option-map? #(string? (:prompt %)) #(map? (:response-schema %))))
 (s/def ::turn-timeout-ms #(and (pos-int? %) (<= % Integer/MAX_VALUE)))
+(s/def ::max-tool-turns #(and (integer? %) (<= 0 % 0xffffffff)))
 (s/def ::turn-reply
   (s/nilable (s/and map? #(= :copilot/assistant.message (:type %))
                     #(contains? #{nil ""} (:agent-id %)))))
@@ -128,6 +129,14 @@
            (some (fn [^java.lang.reflect.Method m]
                    (and (= "invoke" (.getName m)) (= n (.getParameterCount m))))
                  (.getDeclaredMethods (class f))))))
+
+(s/def ::resolve-session-fs-provider #(accepts-arity? % 1))
+
+;; Experimental application-owned memory writes.
+(s/def ::store-memory #(accepts-arity? % 2))
+(s/def ::stored-memory
+  (s/and map? #(= (set (keys %)) #{:session-id :subject :fact :citations :reason})
+         #(every? string? (vals %))))
 
 (defn- operation-map? [required optional operations]
   (and (keyword-option-map? operations)

@@ -60,7 +60,7 @@ consume account usage.
 | [session-resume](session_resume.clj) | Close a session, resume it by ID, continue the conversation, then delete it. |
 | [structured-answer](structured_answer.clj) | `h/query-json!!` with a schema; the application still checks the values. |
 | [structured-output](structured_output.clj) | Extract a summary and action items from a meeting note as JSON. |
-| [query-streaming](query_streaming.clj) | Print text deltas from an `:on-event` callback; `send-and-wait!!` returns the final message. |
+| [query-streaming](query_streaming.clj) | Print text deltas from an `:on-event` callback; `h/query-once!!` returns the final text. |
 | [query-async](query_async.clj) | Read events and the turn result from channels with `alts!!` on the application thread. |
 | [session-events](session_events.clj) | Select the conversation events from a subscription, which also receives runtime telemetry. |
 | [file-selection](file_selection.clj) | Attach selected text from a file; the model receives only that text. |

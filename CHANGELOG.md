@@ -3,6 +3,32 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+### Added (experimental v2.0.4 APIs)
+- `copilot.sdk/set-tools!` replaces the tools this client supplies to an open
+  session. It does not change the allowlist or permission policy.
+- Local sessions can write approved memories through `[:state :memory :store-memory]`.
+  The application owns the store and recall; supply the writer again on resume.
+
+### Changed (v2.0.4 sync)
+- Use the [Microsoft Copilot SDK 2.0.4 runtime classifier](https://repo.maven.apache.org/maven2/com/microsoft/copilot-sdk-runtime/2.0.4/)
+  with this checkout. The [released SDK](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.4)
+  uses engine `1.0.117` and protocol `4`. The README now links to the dependency
+  pin instead of repeating it; Getting started retains a copyable install example.
+- Limit logical model turns per request with `:max-tool-turns` on a message,
+  in the session's `:execution` options, or on a custom agent. A zero limit
+  prevents the first primary model call.
+- Tool definitions accept `:only-overrides-built-in-tool?` to replace an
+  available built-in without adding a tool when no built-in matches.
+- Configure runtime-managed GitHub.com sign-in on the client with
+  `[:github :client-id]` and, for browser sign-in, `[:github :client-secret]`.
+- Clients with `:session-fs` can use `:resolve-session-fs-provider` to look
+  up storage by session ID for each filesystem request with no attached
+  session. The provider supplied on create or resume still takes priority.
+- **BREAKING**: Extension launch requests and approval scopes use
+  `extension-launch`, not `extension-permission-access`. New launch requests
+  can omit `capabilities`. This does not change stored history or grant access
+  to sensitive environment variables.
+
 ### Fixed (examples)
 - The `structured-answer` demo no longer sends `minimum` and `maximum` in its
   response schema. Providers that reject those keywords can still return a
@@ -13,6 +39,11 @@ All notable changes to this project will be documented in this file. This change
   selected herb and the filenames returned by the local MCP server.
 
 ### Changed (Clojure API)
+- Sessions with `:on-event` can open or resume even when all 16 observer
+  workers are busy. Idle sessions reserve no worker. Each observer keeps
+  its 64-entry buffer and receives events in order. An active observer can
+  await a turn on another session of the same client without waiting for
+  a callback that needs one of those workers.
 - **BREAKING**: Require `copilot.sdk` for primitives, `copilot.sdk.helpers`
   for convenience, and `copilot.sdk.specs`, `copilot.sdk.instrument` and
   `copilot.sdk.tool-set` for their respective APIs. There are no old-name
@@ -22,8 +53,16 @@ All notable changes to this project will be documented in this file. This change
   keys; `decode-json` also works on text alone. `with-conversation` scopes
   both owners; `with-subscription` scopes only session observation. See the
   [migration guide](doc/guides/native-2x.md).
+- Clarified when to use client or session GitHub credentials and how a shared
+  service must check session ownership before resuming saved history. The
+  [shared-client recipe](doc/guides/deployment.md#serve-multiple-users) shows
+  that check on resume and delete and explains how to isolate remembered
+  approvals and transcripts in application-owned storage.
 
 ### Changed (examples)
+- [Getting started](doc/getting-started.md#keep-the-conversation-open) shows
+  how to keep a terminal conversation open until `exit` or end of input.
+  `query-streaming` now prints deltas and final text with one `query-once!!`.
 - Each runnable example is a short, standalone script: a no-argument `-main`
   that uses only the public SDK namespaces and keeps its session state in the
   git-ignored `target/copilot-demo`. Examples no longer take prompt arguments
@@ -109,6 +148,8 @@ All notable changes to this project will be documented in this file. This change
   Each client can wait up to five minutes for each of four concurrent prompts.
 
 ### Added
+- Added a [deployment guide](doc/guides/deployment.md) showing where the
+  agent loop and tools run in six setups and which parts the application supplies.
 - Added `with-resumed-session` to scope handles restored from saved history.
   The resume and filesystem examples preserve a read error if detach also
   fails, as `with-session` does for a newly created handle.
@@ -129,8 +170,7 @@ All notable changes to this project will be documented in this file. This change
   output, and relevant callbacks. The offline runner exercises the same
   applications plus an application-owned filesystem without using an account.
   The API reference lists hook inputs and results, filesystem operations,
-  subscription overflow behavior, and the 16 event-observer slots per native
-  client. Sessions using `subscribe` without `:on-event` do not occupy a slot.
+  and overflow behavior for subscriptions and event observers.
   The [migration guide](doc/guides/native-2x.md) maps all 23 former examples.
   The JAR and POM can be tested in a fresh consumer with a separate runtime
   classifier. No authenticated account or CLI is needed for offline checks.
@@ -242,6 +282,9 @@ All notable changes to this project will be documented in this file. This change
   ten-second wait as other shutdown detaches, rather than restarting it.
   When a delete times out, a concurrent client close cannot return before
   retiring the open handle's subscriptions.
+- Graceful client close limits its outstanding session detaches. Closing many
+  sessions no longer fills the outgoing queue with detach requests and prevents
+  `runtime.shutdown` from being sent.
 - Graceful shutdown now waits for a cloud create already sent even before
   it receives a session ID. It reports a failed cleanup or timeout instead
   of silently dropping the acknowledgment. Cleanup after a failed cloud open

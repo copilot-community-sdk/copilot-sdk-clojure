@@ -68,6 +68,10 @@
   {:not-in-catalog (set/difference source catalog)
    :not-in-source (set/difference catalog source)})
 
+(defn- union-variants [source owner]
+  (into #{} (map (comp symbol second))
+        (re-seq #"\|\s*(\w+)" (second (re-find (re-pattern (str "(?ms)^export type " owner " =\\n(.*?);")) source)))))
+
 (deftest pinned-2-0-3-declarations-match-the-classified-delta
   (when (= "true" (System/getenv "COPILOT_UPSTREAM_VALIDATION"))
     (let [{:keys [tag commit runtime protocol added-root-types added-option-fields payload-fields
@@ -82,18 +86,17 @@
           old-types (show (get-in base [:upstream :commit]) "nodejs/src/types.ts")
           rpc (src "generated/rpc")
           decisions (re-seq #"\bPermissionDecision\w+" (second (re-find #"(?ms)^export type PermissionDecision =\n(.*?);" rpc)))
-          variants (fn [source]
-                     (set (map symbol (re-seq #"\w+Event\b" (second (re-find #"(?ms)^export type SessionEvent =\n(.*?);" source))))))
           root (re-exports (src "index"))
           package (json/read-str (show commit "nodejs/package.json"))]
       (is (= (str/trim (git "rev-parse" (str tag "^{commit}"))) commit))
       (is (= (get-in base [:upstream :tag]) baseline-tag))
-      (is (= (get package "copilotCliVersion") (str/trim (slurp ".copilot-schema-version")) runtime))
+      (is (= (get package "copilotCliVersion") runtime))
       (is (= (get (json/read-str (show commit "sdk-protocol-version.json")) "version") protocol))
       (is (= (set (keys (get package "exports"))) package-entrypoints))
       (is (= (str/trim (git "rev-parse" (str commit ":nodejs/src/generated/session-events.ts"))) event-source-blob))
-      (is (= (variants (src "generated/session-events"))
-             (into (variants (show baseline-tag "nodejs/src/generated/session-events.ts")) added-node-event-variants)))
+      (is (= (union-variants (src "generated/session-events") 'SessionEvent)
+             (into (union-variants (show baseline-tag "nodejs/src/generated/session-events.ts") 'SessionEvent)
+                   added-node-event-variants)))
       (is (= (:values root) (set (keys (:root-values base)))))
       (is (= (:types root) (into (set (declared-types base)) (mapcat val added-root-types))))
       (is (= (into #{} (comp (map symbol) (filter #(contains? (direct-fields rpc % 2) 'selectedOptionId))) decisions)
@@ -111,6 +114,56 @@
             (name owner)))
       (is (= (re-exports (src "extension"))
              (re-exports (show (get-in base [:upstream :commit]) "nodejs/src/extension.ts")))))))
+
+(deftest pinned-2-0-4-declarations-match-the-classified-delta
+  (when (= "true" (System/getenv "COPILOT_UPSTREAM_VALIDATION"))
+    (let [read-ledger #(edn/read-string (slurp (io/resource (str "resources/" %))))
+          {:keys [baseline tag snapshot-tag commit release protocol added-root-types removed-root-types
+                  added-option-fields added-event-fields event-source-blob permission-unions]}
+          (read-ledger "native_2_0_4_delta.edn")
+          old (:commit (read-ledger baseline))
+          repo (str/trim (output! "bash" ".github/skills/update-upstream/scripts/resolve-upstream.sh"))
+          git (fn [& args] (apply output! "git" "-C" repo args))
+          show (fn [pin path] (git "show" (str pin ":" path)))
+          src (fn [pin file] (show pin (str "nodejs/src/" file ".ts")))
+          root (re-exports (src commit "index")) prev (re-exports (src old "index"))
+          types (src commit "types") old-types (src old "types")
+          events (src commit "generated/session-events") old-events (src old "generated/session-events")
+          rpc (src commit "generated/rpc")
+          package (json/read-str (show commit "nodejs/package.json"))]
+      (doseq [ref [tag snapshot-tag]] (is (= (str/trim (git "rev-parse" (str ref "^{commit}"))) commit)))
+      (is (= (json/read-str (second (re-find #"(?m)^SDK-Release-Identity: (.+)$" (git "show" "-s" "--format=%B" commit))))
+             release))
+      (is (= (get package "copilotCliVersion") (str/trim (slurp ".copilot-schema-version")) (release "runtimeVersion")))
+      (is (= (get (json/read-str (show commit "sdk-protocol-version.json")) "version") protocol))
+      (let [aliases (:aliases (edn/read-string (slurp "deps.edn")))]
+        (doseq [platform ["darwin-arm64" "linux-x64"]]
+          (is (= (get-in aliases [(keyword (str "native-" platform)) :extra-deps
+                                  (symbol (str "com.microsoft/copilot-sdk-runtime$" platform)) :mvn/version])
+                 (release "sdkVersion")))))
+      (is (= (set (keys (get package "exports"))) (:package-entrypoints (read-ledger baseline))))
+      (is (= (:values root) (:values prev)))
+      (is (= (discrepancies (:types prev) (:types root))
+             {:not-in-catalog (set (mapcat val added-root-types)) :not-in-source (set (mapcat val removed-root-types))}))
+      (is (apply distinct? (mapcat val added-root-types)))
+      (doseq [owner (keys (:option-fields (ledger)))]
+        (is (= (direct-fields types owner 4)
+               (into (direct-fields old-types owner 4) (keys (get added-option-fields owner)))) (str owner)))
+      (doseq [[owner file] {'CopilotClient "client" 'CopilotSession "session"}]
+        (is (= (public-members (src commit file) owner) (public-members (src old file) owner)) (str owner)))
+      (doseq [file ["extension" "ffiRuntimeHost" "toolSet" "workflow" "host" "installationConfirmation"]]
+        (is (= (src commit file) (src old file)) file))
+      (doseq [type ["ProtocolExternalToolExposure" "SessionLifecycleMode"]]
+        (is (str/includes? rpc (str "/** @experimental */\nexport type " type " ="))))
+      (is (= (str/trim (git "rev-parse" (str commit ":nodejs/src/generated/session-events.ts"))) event-source-blob))
+      (is (= (union-variants events 'SessionEvent) (union-variants old-events 'SessionEvent)))
+      (doseq [[owner fields] added-event-fields]
+        (is (= (direct-fields events owner 2) (into (direct-fields old-events owner 2) (keys fields))) (str owner)))
+      (doseq [[owner variant] permission-unions]
+        (let [source (if (str/starts-with? (name owner) "PermissionDecision") rpc events)
+              variants (union-variants source owner)]
+          (is (contains? variants variant))
+          (is (not-any? #(str/ends-with? (name %) "ExtensionPermissionAccess") variants)))))))
 
 (deftest pinned-upstream-declarations-match-catalog
   (when (= "true" (System/getenv "COPILOT_UPSTREAM_VALIDATION"))

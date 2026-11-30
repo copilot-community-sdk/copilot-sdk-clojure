@@ -50,12 +50,12 @@ live progress, choose the primitives below.
 | Connect over TCP, join a parent extension, or isolate native failures in a separate runtime process | No transport equivalent. Keep the 1.x application or redesign the process boundary. |
 | Reuse local credentials or coding tools by default | Select `:mode` explicitly. Use `:empty` with isolated storage and a tool allowlist for an application; use `:coding-agent` only when the application intends the runtime to act as a coding agent. |
 | Reuse a saved 1.x session | Do not assume on-disk compatibility. Keep a backup and a separate 2.x storage directory. Resume/delete operate on the native runtime's store. |
-| Keep many sessions with an event callback | In 2.x, `:on-event` reserves one of 16 workers per client, even for an idle session. When all are occupied, another observed open or resume fails with `:observer-capacity`. For more streams on the same client, omit the callback and [subscribe before sending](../reference/API.md#events-and-history). |
+| Keep many sessions with an event callback | Set `:events {:on-event f}` at open or resume to include startup events. Idle sessions reserve no worker. Up to 16 callbacks run at once per client; [each observer has its own queue and overflow limit](../reference/API.md#events-and-history). |
 | Run Clojure code against the Copilot Java SDK | The Clojure library binds the Rust C interface through JNA. Only the platform **runtime** artifact is required in addition to the Clojure SDK and its dependencies. |
 
 In-process is not a sandbox. Tool handlers, approved actions, model requests,
 and native code run with the application's permissions. A Rust panic in
-the bundled 2.0.3 runtime terminates the JVM. Enforce your own
+the bundled runtime terminates the JVM. Enforce your own
 credential, filesystem, network, and tenant boundaries. For the install
 recipe, see [Getting started](../getting-started.md).
 
@@ -155,7 +155,7 @@ See the [provider function signatures](../reference/API.md#session-filesystem)
 before moving session state into your application's storage.
 
 The [pinned 1.x reference](https://github.com/copilot-community-sdk/copilot-sdk-clojure/blob/01246672fc5fb8e8f2b50437eea6a55145e54934/doc/reference/API.md)
-and [upstream 2.0.3 breaking changes](https://github.com/microsoft/copilot-sdk/blob/5671812ecd4ce58ee040e9a41d98da2f849c8095/docs/v2-breaking-changes.md)
+and [upstream 2.x breaking changes](https://github.com/microsoft/copilot-sdk/blob/b37e9a311f9fb6a7c31a568af13369ea059aa3e9/docs/v2-breaking-changes.md)
 are useful for comparison. Use the [Clojure 2.x API reference](../reference/API.md)
 for actual function names, return shapes, and configuration.
 

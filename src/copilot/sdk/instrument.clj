@@ -47,6 +47,7 @@
 (register-fdef! sdk/send-and-wait!! :args (s/cat :session any? :message any?) :ret ::specs/turn-reply)
 (register-fdef! sdk/abort! :args (s/cat :session ::session) :ret ::result-channel)
 (register-fdef! sdk/set-model! :args (s/cat :session ::session :model string? :tuning (s/? map?)) :ret ::result-channel)
+(register-fdef! sdk/set-tools! :args (s/cat :session ::session :definitions any?) :ret ::result-channel)
 (register-fdef! sdk/subscribe :args (s/cat :session ::session) :ret ::result-channel)
 (register-fdef! sdk/log! :args (s/cat :session ::session :message string? :opts (s/? map?)) :ret ::result-channel)
 (register-fdef! sdk/elicit! :args (s/cat :session ::session :form map?) :ret ::result-channel)

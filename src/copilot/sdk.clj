@@ -9,7 +9,8 @@
 (defn open-client!!
   "Load the pinned runtime in this JVM and negotiate SDK protocol 4.
   Select :mode :coding-agent or :empty. In empty mode supply isolated
-  storage. Prefer with-client when the lifetime fits a lexical scope."
+  storage. Client :github options set defaults for this client's runtime only.
+  Prefer with-client when the lifetime fits a lexical scope."
   [options]
   (client/open-client! options))
 
@@ -20,8 +21,16 @@
   (client/open-session! client options))
 
 (defn resume-session!!
-  "Open a new handle to a saved session. Supply live callbacks and provider
-  configuration again; saved model identity is not a credential registry.
+  "Open a new handle to a saved session. In a shared service, check the
+  authenticated caller against the application's record of the owning user
+  or tenant before passing the full ID. Neither the ID nor a model credential
+  proves ownership. On shared runtime-owned storage, store full canonical UUIDs
+  (the default for local sessions). Reject caller-supplied prefixes and do not
+  assign custom IDs that look like abbreviated UUIDs: resume treats them as
+  prefixes. With an application-owned session filesystem, the SDK passes the
+  exact ID instead.
+  Supply live callbacks and provider configuration again; saved model identity
+  is not a credential registry.
   New permission requests can be answered with respond!! without a handler.
   To continue pending work, pass :continue-pending-work? true and retain the
   original request ID; the runtime does not re-emit pending permissions."
@@ -55,7 +64,8 @@
      (teardown/with-cleanup #(close!! ~binding) ~@body)))
 
 (defmacro with-resumed-session
-  "Bind a resumed session for the body, then detach it. A body failure
+  "Bind a resumed session for the body, then detach it. Check the caller's
+  access before entering this scope, as for resume-session!!. A body failure
   remains primary if detach also fails."
   [[binding client id options] & body]
   `(let [~binding (resume-session!! ~client ~id ~options)]
@@ -206,6 +216,14 @@
   to this selection; it does not replace provider connections."
   ([session model] (client/set-model! session model {}))
   ([session model tuning] (client/set-model! session model tuning)))
+
+(defn set-tools!
+  "Experimental. Replace the tools this client supplies to an open session.
+  Pass the same definitions vector as at open or resume; [] removes them.
+  Does not change the allowlist or grant permission. Replacements run in
+  order. The result channel delivers {:ok nil} on acceptance or {:error cause}."
+  [session definitions]
+  (client/set-tools! session definitions))
 
 (defn subscribe
   "Observe events from the whole session, including other turns. Use a turn's

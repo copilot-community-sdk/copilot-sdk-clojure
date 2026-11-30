@@ -18,6 +18,13 @@
 (defn invoke [conn token kind f]
   (invoke-with [] conn token kind f))
 
+(defn current-observer [conn]
+  ;; A bound continuation shares its caller's worker dependency only until the callback returns.
+  (some (fn [scope]
+          (let [{:keys [connection-id kind]} @scope]
+            (when (and (= :observer kind) (identical? connection-id (:connection-id conn))) scope)))
+        *callbacks*))
+
 (defn discovery-task [conn f]
   ;; The SDK dispatches on behalf of its caller. Capture ownership before
   ;; changing threads; keep the cells so returned callbacks still expire.

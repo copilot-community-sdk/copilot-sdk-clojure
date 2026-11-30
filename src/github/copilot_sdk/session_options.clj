@@ -1,7 +1,7 @@
 (ns ^:no-doc github.copilot-sdk.session-options
   "Pure builders for native session open, post-open options and message requests.
-  Protocol 4, runtime 1.0.116, microsoft/copilot-sdk 2.0.3:
-  5671812ecd4ce58ee040e9a41d98da2f849c8095, nodejs/src/{types,client,session}.ts.
+  Protocol 4, microsoft/copilot-sdk b37e9a311f9fb6a7c31a568af13369ea059aa3e9,
+  nodejs/src/{types,client,session}.ts.
 
   Only declared keys are accepted. SDK keys become exact JSON strings before
   the protocol's recursive key conversion. Host metadata and schemas keep
@@ -26,6 +26,7 @@
 (def ^:private identifier (scalar #(and (string? %) (not (str/blank? %))) "expected a nonblank string"))
 (def ^:private bool (scalar boolean? "expected a boolean"))
 (def ^:private nonnegative (scalar nat-int? "expected a nonnegative integer"))
+(def ^:private max-tool-turns (scalar #(s/valid? ::specs/max-tool-turns %) "expected an unsigned 32-bit integer"))
 (def ^:private positive (scalar pos-int? "expected a positive integer"))
 (def ^:private fraction (scalar #(and (number? %) (not (ratio? %)) (<= 0 % 1))
                                 "expected a number between 0 and 1"))
@@ -131,12 +132,19 @@
    {:name ["name" identifier] :title ["title" text] :description ["description" text]
     :parameters ["parameters" json-object] :metadata ["metadata" json-object]
     :handler ["hasHandler" callback] :defer ["defer" (choice #{:auto :never})]
-    :overrides-built-in-tool? ["overridesBuiltInTool" bool] :skip-permission? ["skipPermission" bool]
+    :overrides-built-in-tool? ["overridesBuiltInTool" bool] :only-overrides-built-in-tool? ["onlyOverridesBuiltInTool" bool]
+    :skip-permission? ["skipPermission" bool]
     :is-terminal? ["isTerminal" bool] :idempotent? ["idempotent" bool]}
    [:name]))
 
 (defn- tool [path value]
   (merge {"hasHandler" false} (tool-fields path value)))
+
+(def ^:private tool-definitions (declarations tool))
+
+(defn set-tools-params [session-id definitions]
+  {"sessionId" session-id
+   "tools" (mapv #(merge {"description" ""} %) (tool-definitions [:tools :definitions] definitions))})
 
 (def ^:private command-fields
   (object {:name ["name" identifier] :description ["description" text] :handler [nil callback]}
@@ -194,6 +202,7 @@
 (def ^:private custom-agent
   (object {:name ["name" identifier] :prompt ["prompt" text] :display-name ["displayName" text]
            :description ["description" text] :tools ["tools" (nullable strings)] :infer? ["infer" bool]
+           :max-tool-turns ["maxToolTurns" max-tool-turns]
            :skills ["skills" strings] :model ["model" text] :reasoning-effort ["reasoningEffort" text]
            :model-policy ["modelPolicy" (choice #{:preferred :required})] :mcp-servers ["mcpServers" mcp-servers]
            :hooks ["hooks" (dictionary (array-of json-object))]}
@@ -271,13 +280,14 @@
                      :default-provider ["defaultProvider" (nullable identifier)]
                      :allow-multiple-tool-calls? ["allowMultipleToolCalls" bool]
                      :capabilities ["capabilities" model-capabilities])
-   :tools {:definitions ["definitions" (declarations tool)]
+   :tools {:definitions ["definitions" tool-definitions]
            :available-tools ["availableTools" tool-filters] :excluded-tools ["excludedTools" tool-filters]
            :search ["search" (object {:enabled? ["enabled" bool] :defer-threshold ["deferThreshold" nonnegative]})]
            :large-output ["largeOutput" (object {:enabled? ["enabled" bool] :max-size-bytes ["maxSizeBytes" nonnegative]
                                                  :output-directory ["outputDir" text]})]}
    :events {:streaming? ["streaming" bool] :include-sub-agent-streaming-events? ["includeSubAgentStreamingEvents" bool]
             :on-event [nil callback]}
+   :execution {:max-tool-turns ["maxToolTurns" max-tool-turns]}
    :permissions {:on-request ["request" callback]}
    :github {:capi ["capi" (object {:enabled? ["enabled" bool]
                                    :auto-tier ["autoTier" (scalar util/auto-tier-identifier? "expected a tier identifier")]
@@ -312,7 +322,9 @@
          :servers ["servers" mcp-servers] :disabled-servers ["disabledServers" strings] :on-auth-request [nil callback]}
    :state {:create-session-fs-provider [nil (scalar #(or (fn? %) (map? %))
                                                     "expected a filesystem provider or factory")]
-           :memory ["memory" (object {:enabled? ["enabled" bool]} [:enabled?])]
+           :memory ["memory" (object {:enabled? ["enabled" bool]
+                                      :store-memory [nil (scalar #(s/valid? ::specs/store-memory %) "expected a two-argument memory writer")]}
+                                     [:enabled?])]
            :infinite-sessions ["infiniteSessions" (object {:enabled? ["enabled" bool]
                                                            :background-compaction-threshold ["backgroundCompactionThreshold" fraction]
                                                            :buffer-exhaustion-threshold ["bufferExhaustionThreshold" fraction]})]
@@ -345,7 +357,7 @@
 (def ^:private resume-contract (open-contract false))
 
 (def ^:private open-defaults
-  (merge (zipmap (concat ["canvases" "execution"] (map name (keys groups))) (repeat {}))
+  (merge (zipmap (cons "canvases" (map name (keys groups))) (repeat {}))
          {"events" {"includeSubAgentStreamingEvents" true} "mcp" {"envValueMode" "direct"}
           "permissions" {"request" false} "hooks" {"hasHandlers" false}
           "interaction" {"requestUserInput" false "requestElicitation" false
@@ -368,16 +380,20 @@
 (defn- open-params [contract client-options options]
   (let [isolated? (empty-mode? client-options)
         encoded (contract [] options)
-        auto-recovery? (get-in options [:interaction :auto-mode-recovery?])]
+        auto-recovery? (get-in options [:interaction :auto-mode-recovery?])
+        memory (get-in options [:state :memory])]
     (when (and auto-recovery? (not (get-in encoded ["interaction" "requestAutoModeSwitch"])))
       (invalid! [:interaction :auto-mode-recovery?] "requires :on-auto-mode-switch-request"))
     (when (and (get-in options [:github :token-provider]) (contains? (:github options) :token))
       (invalid! [:github :token-provider] "cannot combine with :token"))
     (when (and (contains? options :cloud) (contains? options :name))
       (invalid! [:name] "only local sessions support a name at creation"))
+    (when (and (:store-memory memory) (or (not (:enabled? memory)) (:cloud options)))
+      (invalid! [:state :memory :store-memory] "requires enabled memory and a local session"))
     (when (and isolated? (not (contains? (:tools options) :available-tools)))
       (invalid! [:tools :available-tools] ":empty mode requires an explicit allowlist; use [] for no tools"))
     (cond-> (merge-with merge open-defaults (when isolated? empty-defaults) encoded)
+      (:store-memory memory) (assoc-in ["state" "hasMemoryStore"] true)
       auto-recovery? (assoc-in ["interaction" "requestAutoModeRecovery"] true)
       isolated? (update "systemMessage" empty-system-message))))
 
@@ -393,7 +409,7 @@
                     {:type :invalid-conversation-config})))
   (let [{:keys [client session]} config]
     (create-params client session)
-    (when (contains? client :session-fs) (fs/provider-params (:session-fs client)))
+    (fs/client-params client)
     (fs/check-session-provider! (:session-fs client) (get-in session [:state :create-session-fs-provider])))
   config)
 
@@ -482,6 +498,7 @@
 (def ^:private message-options
   (object {:prompt ["prompt" text] :source ["source" message-source] :display-prompt ["displayPrompt" text]
            :client-turn-id ["clientTurnId" text] :attachments ["attachments" (array-of attachment)]
+           :max-tool-turns ["maxToolTurns" max-tool-turns]
            :mode ["mode" (choice #{:enqueue :immediate})] :agent-mode ["agentMode" (choice #{:interactive :plan :autopilot :shell})]
            :request-headers ["requestHeaders" string-dictionary]
            :response-schema ["responseFormat" (fn [path schema]
@@ -497,6 +514,8 @@
           params (message-options [] opts)]
       (when (and (= :immediate (:mode opts)) (contains? opts :response-schema))
         (invalid! [:response-schema] "cannot request structured output on an immediate steering message"))
+      (when (and (= :immediate (:mode opts)) (contains? opts :max-tool-turns))
+        (invalid! [:max-tool-turns] "cannot override the turn limit on an immediate steering message"))
       params)
     (catch clojure.lang.ExceptionInfo e
       (throw (ex-info (ex-message e) (assoc (select-keys (ex-data e) [:path]) :type :invalid-message))))))

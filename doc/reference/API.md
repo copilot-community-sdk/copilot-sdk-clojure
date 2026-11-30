@@ -27,6 +27,19 @@ as `h` for the text, JSON and scope helpers.
 | `(force-close!! client)` | Stop waiting for detach and shutdown acknowledgments, even if graceful client close is in progress. Wait for local cleanup and the native callback safety barrier. |
 | `(delete-session!! client id)` | Permanently remove an exactly listed session from the client's default runtime store and invalidate its matching open handle. Return `nil` on success. Deletion never expands a UUID prefix. |
 
+In a shared service, store each full session ID with its owning user or tenant
+in trusted application storage. Before calling `resume-session!!` or
+`with-resumed-session`, check the authenticated caller's access against that
+record. Pass the stored ID only if the check succeeds. Neither knowing the ID
+nor supplying a valid model credential authorizes access to saved history.
+
+On shared runtime-owned storage, use full canonical UUIDs, such as those the
+SDK generates for local sessions. Reject caller-supplied prefixes and do not
+assign custom IDs that look like abbreviated UUIDs: the SDK looks them up by
+prefix on resume, even if you stored the entire custom ID. With an
+[application-owned session filesystem](#session-filesystem), the SDK passes
+the exact ID without a prefix lookup.
+
 Keep scopes open until operations that use them finish. Blocking functions
 and macros do not belong inside `go`. The three scope macros retain the
 primary failure when cleanup also fails. Treat a client close failure as
@@ -39,12 +52,16 @@ A graceful caller that joins an active force close also receives an error:
 the runtime did not acknowledge graceful shutdown. Either close is a no-op
 after successful release. Both callers receive an error if native release fails.
 
-Graceful client close gives its session detaches one shared ten-second wait.
-If a delete's inventory check fails before it sends the delete, close detaches
-that live session without waiting for the other sessions to reply. A delete
-that was already sent does not trigger another request. Close waits for the
-delete result even if `session.deleted` has already made the ID available
-again. The shared wait is not a deadline for later shutdown or native cleanup.
+Graceful client close sends a limited number of session detaches at a time.
+Each reply makes room for another detach. All detaches and pending session
+transitions share one ten-second deadline. If it expires, close reports an
+error without sending the remaining detaches.
+
+If a delete's inventory check fails before it sends the delete, that live
+session becomes eligible for detach. If the delete was already sent, close
+waits for its result without submitting a detach, even if `session.deleted`
+has made the ID available again. The ten-second deadline does not apply to
+the later runtime shutdown or native cleanup.
 
 Do not shut down a client synchronously from a worker it owns. The SDK
 rejects `close!!` and `force-close!!` before changing client state. The
@@ -74,7 +91,9 @@ accepted the session but a later setup step failed: the original error
 retains the failed detach, and only the initialized filesystem stays
 available. A session-end hook becomes eligible only after all required
 setup requests succeed, not when the initial create or resume is acknowledged.
-A successful detach or shutdown acknowledgment ends this access. The SDK
+A successful detach or shutdown acknowledgment ends access to that session's
+provider. A [client filesystem resolver](#session-filesystem) can serve new
+requests after detach. The SDK
 requests interruption of pending file operations without running application
 stream cleanup on the response reader. It cannot stop code that ignores
 interruption. Client close gives its reverse-request
@@ -308,6 +327,7 @@ the middle column. Querying state does not wait for that state to change.
 | `(abort! session)` | The runtime acknowledges the session abort, not when all listeners finish. | `nil`. This affects active session work, not just the local wait. |
 | `(history session)` or `(history session view)` | The runtime returns its current history, not when an ongoing turn finishes. | Vector of events. Select `:idiom` (default) or `:raw`. |
 | `(set-model! session model)` or `(set-model! session model tuning)` | The runtime processes the model switch. | `nil`. `model` is a string. Omit tuning to change only the selection. |
+| `(set-tools! session definitions)` **Experimental** | The runtime accepts this client's complete replacement set. | `nil`. See [tool and permission callbacks](#tool-and-permission-callbacks). |
 | `(log! session message)` or `(log! session message options)` | The runtime acknowledges the timeline entry, not when subscribers read it. | `nil`. Optional `:level` is `:info`, `:warning`, or `:error`; `:ephemeral? true` omits the entry from saved history. |
 | `(elicit! session form)` | The UI host answers, not when the form appears. | `:action` (`:accept`, `:decline`, `:cancel`), optional `:content` and optional `:_meta`. Preserves host JSON keys. Requires the advertised UI capability; does not read stdin. |
 
@@ -373,14 +393,21 @@ three actions. Content accompanying `:decline` or `:cancel` is not consent:
 |---|---|---|
 | `:mode` | `:empty` or `:coding-agent` | Required. There is no default to start a subprocess. |
 | `:base-directory` | Nonblank string | Copilot session and cache root, not a boundary for all process writes. Required for `:empty` unless you supply `:session-fs`. Use a directory private to the tenant or application; see [deployment limits](../getting-started.md#add-the-sdk-to-another-application). |
-| `:session-fs` | Map | Omitted uses the runtime's own filesystem. Requires the matching provider on each create/resume; see below. |
-| `:github` | Map | Optional `:token` string and `:use-logged-in-user?` boolean. Automatic login is off by default in `:empty`; `:coding-agent` can use the logged-in user when no token is supplied. |
+| `:session-fs` | Map | Omitted uses the runtime's own filesystem. Requires a [session filesystem provider](#session-filesystem) on each create and resume. |
+| `:resolve-session-fs-provider` | Function of one session ID | Optional; requires `:session-fs`. Resolves storage for a filesystem request when no session provider is attached. Omit to reject those requests. |
+| `:github` | Map | `:token` and `:use-logged-in-user?` set account defaults for this client's embedded runtime, not for other clients in the JVM. Automatic login is off by default in `:empty`; `:coding-agent` can use the logged-in user when no token is supplied. For OAuth application identity, see `:client-id` and `:client-secret` below. |
 | `:client-info` | Map | Optional string `:application-name`, `:application-version`, `:integration-name`, and `:integration-version` identify the host at connection time. |
 | `:models` | Map | Optional zero-argument `:on-list` supplies a vector of model descriptions, directly or on a core.async channel. Omit to use the runtime's list. |
 | `:plugins` | Map | `:builtin-directories` is a vector of trusted absolute host paths. Omitted or `[]` registers none. This is distinct from session-level plugin discovery. |
 | `:run-on-ui-thread` | Function of one action | Optional desktop integration. Have the application's UI thread invoke the supplied zero-argument action exactly once, and wait for it to finish before returning. Omit on headless hosts. |
 | `:session-idle-timeout-seconds` | Nonnegative integer | Omit for the native runtime's timeout policy. |
 | `:observability` | Map | Optional `:log-level`: `:none`, `:error`, `:warning`, `:info`, `:debug`, or `:all`. A zero-argument `:on-get-trace-context` can supply `:traceparent` and `:tracestate`. `:telemetry` configures the native host's OpenTelemetry exporter. |
+
+To use your own GitHub.com OAuth app, set `[:github :client-id]` on the
+client. Browser sign-in also needs `[:github :client-secret]`; device sign-in
+and Entra-to-GitHub exchange do not. Both values must be nonblank strings.
+Omit both for the built-in app. These settings apply at connection time, not
+to a session or to a token your application already obtained.
 
 `:coding-agent` is for a host that intends normal coding capabilities. In
 `:empty` mode the SDK removes ambient GitHub/Copilot token settings **from the
@@ -435,8 +462,9 @@ for an interrupted application stream to finish closing.
 Closing discovery discards the model cache and
 releases the SDK's references to both application providers.
 
-Later sends, aborts, history reads, timeline entries, UI requests, and model
-changes on the same session cannot overtake a send waiting for trace headers.
+Later sends, aborts, history reads, timeline entries, UI requests, model
+changes, and experimental tool replacements on the same session cannot
+overtake a send waiting for trace headers.
 If that send's trace provider tries to queue one of these operations on the
 same session, it receives `:trace-provider-reentry` instead of waiting for
 its own headers. This also applies to `future` calls that carry the provider's
@@ -482,6 +510,12 @@ Pass a map on create or resume. Unknown options fail rather than silently
 falling back to a CLI. Omit a key to use its default; `nil` is not a general
 substitute for omission. Common configuration groups are listed below.
 
+For a shared service that uses GitHub-backed models, use `:empty` without
+a client token and leave automatic login off. On each create and resume,
+pass the intended user's `[:github :token]` or `[:github :token-provider]`
+in the session options. This selects the GitHub account, not the owner of
+the saved conversation.
+
 | Key or group | Type and use | Default or omission |
 |---|---|---|
 | `:session-id`, `:name` | Create-only strings. Pass the ID as a separate argument on resume. `:name` is for local sessions. | Local create generates an ID if omitted; cloud create can receive one from the service. |
@@ -490,6 +524,7 @@ substitute for omission. Common configuration groups are listed below.
 | `:extension-paths` | Vector of host-trusted standalone extension entry files. Relative paths resolve against this request's working directory. | Omission or `[]` on owning resume removes previous entries. Supplying a path does not enable extensions or grant permissions. |
 | `:inference` | `:reasoning-effort` string, `:reasoning-summary` keyword, `:context-tier`, and named provider/model vectors. | The named catalog is experimental upstream. `:default-provider` accepts a name or explicit `nil`. See [Getting started](../getting-started.md) for a complete catalog. |
 | `:events` | `:streaming?`, `:include-sub-agent-streaming-events?`, optional `(fn [event] ...)` at `:on-event`. | Streaming is not requested unless configured. Each client has 16 `:on-event` workers; [subscriptions](#events-and-history) do not use them. |
+| `:execution` | `:max-tool-turns` is an integer from 0 to 4294967295. Each logical model turn counts, even if it requests no tools. Retries within a turn and auxiliary model calls do not count. | Omit for no cap on create or to retain the saved limit on resume. Zero prevents the first primary call. Local sessions only; not supported by Fusion. |
 | `:tools` | Vectors `:available-tools`, `:excluded-tools`, `:definitions`; optional `:search` and `:large-output` maps. | `:empty` requires an explicit `:available-tools` on create **and** resume. `[]` means no tools; a bare `"*"` is not an allowlist. |
 | `:permissions` | `:on-request` takes a request and invocation context. | Omitting a handler does **not** mean approve. |
 | `:github` | Session `:token` or `:token-provider`; `:capi` options include `:enabled?` and `:auto-tier`. | No provider callback unless registered. Do not specify both session token forms. |
@@ -500,7 +535,7 @@ substitute for omission. Common configuration groups are listed below.
 | `:system-message` | Map with `:mode` `:append`, `:replace`, or `:customize`; `:replace` requires `:content`. | `:empty` removes the environment-context prompt section by default. |
 | `:filesystem`, `:git`, `:instructions`, `:skills`, `:plugins` | Group filesystem roots, Git access, instruction or skill discovery, and plugin directories. | Grant discovery access deliberately. No separate runtime process isolates what you grant. |
 | `:policy` | `:allowed-models` vector; `:managed-settings` map; managed-model policy options. | Set permissions and allowed models for the application rather than relying on a prompt. |
-| `:state` | `:infinite-sessions` with `:enabled?` and optional compaction thresholds; memory, storage, and session filesystem options. | Closing a session does not delete its persisted history. |
+| `:state` | `:infinite-sessions` with `:enabled?` and optional compaction thresholds; memory, storage, and session filesystem options. `[:memory :store-memory]` is an [experimental local-session callback](#application-owned-memory-writes-experimental). | Closing a session does not delete its persisted history. Omit the writer for built-in memory behavior. |
 | `:suppress-resume-event?`, `:allow-transcript-recovery?`, `:continue-pending-work?` | Resume-only booleans. | Omit to leave the runtime behavior unchanged. |
 
 For `:system-message` customization, look up section identifiers and descriptions
@@ -652,7 +687,7 @@ These are configuration examples, not servers bundled with the SDK.
 | Local MCP server | `:command` is required. Omitted `:type`, `:stdio`, and `:local` select a subprocess. Optional `:args` is a vector of strings, `:env` a string-to-string map, and `:working-directory` a string. |
 | Remote MCP server | `:type` (`:http` or `:sse`) and `:url` are required. Optional `:headers` is a string-to-string map. Do not store credentials in source. |
 | Either server | `:timeout` is in milliseconds. Optional `:defer-tools :auto` allows deferral behind tool search; `:never` keeps the server's tools in the initial list. Omit it for the runtime default. Server `:tools` omitted or `["*"]` includes all its tools; `[]` includes none. This is not the session's tool allowlist or a permission grant. |
-| Custom agent | `:name` and `:prompt` are required. Agent `:tools` omitted or `nil` does not restrict tools further; `[]` selects none. `:model-policy :required` requires the configured `:model`; omitted policy permits fallback. Per-agent `:hooks` maps event-name strings to vectors of declarative actions, not Clojure functions. |
+| Custom agent | `:name` and `:prompt` are required. Agent `:tools` omitted or `nil` does not restrict tools further; `[]` selects none. `:model-policy :required` requires the configured `:model`; omitted policy permits fallback. A local subagent can set its own `:max-tool-turns`; otherwise it inherits the parent's limit, subject to tighter built-in limits. Per-agent `:hooks` maps event-name strings to vectors of declarative actions, not Clojure functions. |
 
 ### Tool and permission callbacks
 
@@ -681,8 +716,45 @@ use `{:kind :reject}` for other requests.
 ```
 
 Pass this map, together with explicit model configuration, to `with-session`.
-Tool execution and permission decisions run in the application. Do not
-attribute an automated decision to a person.
+Tool execution and permission decisions run in the application. In a shared
+service, each tool handler must check that the authenticated caller may perform
+the requested operation. A model credential does not replace that check. Do
+not attribute an automated decision to a person.
+
+**Experimental: replace tools on an open session.** Pass the same definitions
+vector you would pass on create or resume. An empty vector removes this
+client's tools. Neither call changes the allowlist, grants permission, or
+removes built-in, MCP, plugin, or other clients' tools.
+
+```clojure
+(require '[copilot.sdk :as copilot])
+
+(let [definitions (get-in (lookup-options {"A" "ready"}) [:tools :definitions])]
+  (copilot/await!! (copilot/set-tools! session definitions)))
+;; => nil
+(copilot/await!! (copilot/set-tools! session []))
+;; => nil
+```
+
+Replacements run one at a time in submission order. A rejection leaves the
+previous handlers active. Tool calls received before acceptance finish with
+their original handlers. The model sees the new tools on its next request;
+an earlier request can still call a removed tool and get a tool error. Replace
+while idle to avoid that error.
+
+Each session accepts up to 64 outstanding replacements. Further calls fail
+with `:tool-update-capacity`. There is no SDK deadline: without a reply, later
+replacements wait, but other operations can proceed. A later send's trace
+provider can wait for an earlier replacement without preventing it from being
+sent. Abandoning a result does not undo the change. Closing the session ends
+outstanding replacements.
+
+On a tool definition, `:only-overrides-built-in-tool? true` replaces the
+same-named built-in only if it exists for the session and executing model,
+before tool filters apply. Otherwise the runtime ignores the definition.
+By contrast, `:overrides-built-in-tool? true` also adds an ordinary tool
+when no built-in matches. The conditional flag wins when both are true.
+Neither grants permission. Omit both or use `false` for an ordinary tool.
 
 Each session runs up to two tool, permission, command, or MCP OAuth
 callbacks at a time. A busy session queues up to 16 more in arrival order.
@@ -760,6 +832,12 @@ or manual decision can include its matching string `:selected-option-id`
 on `:approve-once`, `:approve-for-session`, `:approved`, `:user-not-available`,
 or `:denied-interactively-by-user`. Omit it when no option was selected.
 The option ID does not attribute a decision to a person.
+For extension launch approval, match the incoming `"extension-launch"` kind
+and its `:extension-name`; new launch requests need not include `:capabilities`.
+Use `{:kind :extension-launch :extension-name name}` for a reusable session
+or location approval. Do not send the old `:extension-permission-access`
+kind. A launch approval does not grant access to sensitive environment variables.
+
 If `respond!!` throws a JSON-RPC invalid-parameters error (`-32602`),
 you can correct the answer on the same live handle unless the request has
 since completed or been aborted. Do not retry an ambiguous delivery. A
@@ -895,7 +973,7 @@ the SDK validates or fills missing fields. Check values your handler needs.
 
 | Handler under `[:hooks :handlers]` | Hook-specific input | Optional result fields |
 |---|---|---|
-| `:on-pre-tool-use` | `:tool-name`, `:tool-args`, optional `:tool-call-id` | `:permission-decision` (`:allow`, `:deny`, `:ask`), `:permission-decision-reason`, `:modified-args` (JSON), `:additional-context`, `:suppress-output?` |
+| `:on-pre-tool-use` | `:tool-name`, `:tool-args`, optional `:tool-call-id` | `:permission-decision` (`:allow`, `:deny`, `:ask`), `:permission-decision-reason`, `:modified-args` (JSON; ignored with `:ask`), `:additional-context`, `:suppress-output?` |
 | `:on-pre-mcp-tool-call` | `:server-name`, `:tool-name`, `:arguments`, optional `:tool-call-id` and `:_meta` | `:meta-to-use`: omit to retain metadata, a map to replace it, or `nil` to clear hook-controlled metadata, not runtime-owned keys. |
 | `:on-post-tool-use` | Successful `:tool-result`, `:tool-name`, `:tool-args`, optional `:tool-call-id` | `:modified-result` (structured tool result with `:text-result-for-llm` and `:result-type`), `:additional-context`, `:suppress-output?` |
 | `:on-post-tool-use-failure` | `:tool-name`, `:tool-args`, `:error` string, optional `:tool-call-id`; no full tool result | `:additional-context` for the model. This hook handles `:failure`, not rejection, denial, or timeout. |
@@ -923,6 +1001,49 @@ Clojure SDK keyword (for example, `"result-type"` alongside `"resultType"`),
 the extra uses a string key. An invalid value fails that hook, not unrelated
 requests on the client. Register only the hooks your application
 handles. A subscription observes events and cannot change a hook decision.
+
+### Application-owned memory writes (experimental)
+
+```clojure
+(require '[copilot.sdk :as copilot])
+
+(defn remember-fixture!! [client session-options records]
+  (let [memory {:enabled? true :store-memory (fn [item _] (swap! records conj item))}]
+    (copilot/with-session [s client (assoc-in session-options [:state :memory] memory)]
+      (copilot/send-and-wait!! s "Remember that the fixture uses EDN. Source: fixture.edn:1."))))
+```
+
+`records` is an application-owned atom containing a set for this example.
+Bind it to the authorized caller before opening the session. Keep the session's
+model and permission settings. In `:empty` mode, include `"builtin:store_memory"`
+in `[:tools :available-tools]`. The runtime validates the memory, filters secrets
+and requests approval; registering a writer does not grant permission.
+
+The writer receives `[memory {:keys [cancel-ch]}]`. The memory has five string
+fields: `:session-id`, `:subject`, `:fact`, `:citations`, and `:reason`.
+The session ID identifies the conversation, not the user. Return only after
+the write finishes, or return a channel, future or promise that completes
+after the write. A synchronous exception or a failed future fails the tool
+call. A channel producer must deliver its exception as a value: the first
+value or an empty close completes the call, and an empty close means success.
+Other return values are ignored. The SDK does not log the memory or exception,
+retry the write, or fall back to another store.
+
+Memory writes and detached session filesystem requests share two slots per
+client. If both are occupied, a new write fails without waiting or calling
+the writer. A writer that blocks an SDK worker despite cancellation keeps its
+slot until it returns. This leaves workers for hooks and attached filesystem I/O.
+
+The read-only `cancel-ch` closes if the runtime cancels, the 60-second
+deadline expires, or the owner disconnects. A confirmed detach or deletion
+closes the old writer's signal before session cleanup. Stop pending I/O,
+including work started on your own executor. Cancellation cannot undo a write
+already committed; design for repeated tool calls. This option requires
+`:enabled? true` and a local session. Supply the
+writer again on resume; omission restores normal runtime behavior. While set,
+only the main agent can store memories. The runtime does not recall memories
+or offer `vote_memory`; the application owns recall, retention and access.
+See the [write ownership decision](../adr/2026-11-29-application-owned-memory.md).
 
 ### Session filesystem
 
@@ -952,6 +1073,37 @@ Capture the intended store or tenant explicitly when you construct the
 factory. SDK callback workers do not inherit the opener's Java
 `InheritableThreadLocal` values, and the same worker can serve other sessions.
 The application owns storage, tenant isolation and access checks.
+
+To serve filesystem requests without an attached session, also supply
+`:resolve-session-fs-provider` on the **client**. For example, keep a map of
+the exact session IDs that this client may access:
+
+```clojure
+(defn storage-options [session-fs authorized-providers]
+  {:session-fs session-fs
+   :resolve-session-fs-provider
+   (fn [session-id]
+     (or (get @authorized-providers session-id)
+         (throw (ex-info "Session storage is unavailable" {}))))})
+```
+
+The resolver receives the session ID, not a path or proof of authorization.
+Check access on every call and return a provider map directly, backed by the
+same store for that ID. The SDK does not cache the map. A thrown exception,
+`nil`, or a provider missing a declared capability fails the request before
+any file operation. The SDK does not send the lookup exception text or try local
+storage. The resolver has the same lifecycle restrictions as the session factory.
+
+An attached provider takes priority, including while its factory runs and
+during detach. A request already routed to that provider never switches to
+the resolver. New requests can use the resolver after detach is acknowledged.
+During graceful client close the resolver remains available for the
+runtime's final writes, until the shutdown acknowledgment or connection close.
+Force-close also revokes it. Detached requests share two slots per client with
+experimental [memory writes](#application-owned-memory-writes-experimental);
+excess requests fail without calling the resolver.
+Lookup and I/O share one 60-second deadline. Code that ignores interruption
+keeps its slot until it returns, even after timeout. Use bounded, interruptible I/O.
 
 Provider functions take **positional arguments**. Path and content arguments
 below are strings unless marked as bytes. Mode is an integer or `nil`;
@@ -993,10 +1145,25 @@ from an attachment, a model response, or a message's source.
 | `:prompt` | String | Required in a message map. |
 | `:timeout-ms` | Positive integer, at most 2147483647 | `start-turn!` and `send-and-wait!!` only; defaults to 60000. A timeout ends the local wait, **not** the agent's work. Do not retry blindly. |
 | `:mode` | `:enqueue` or `:immediate` | Omitted uses the runtime delivery mode. Immediate steering cannot request structured output. |
+| `:max-tool-turns` | Integer from 0 to 4294967295 | Override the session limit for this request. Omit to keep the session default. Not valid with `:mode :immediate`. |
 | `:agent-mode` | `:interactive`, `:plan`, `:autopilot`, or `:shell` | Omitted uses the session mode. |
 | `:attachments` | Vector of attachment maps | Omitted sends none. Examples: `{:type :file :path path}`, `{:type :blob :data base64-text :mime-type media-type}`. |
 | `:response-schema` | JSON Schema map | Omit for normal text. A structured wait requires a nonblank final root assistant response without tool requests; otherwise it fails. The result is still an event, not a parsed JSON map. |
 | `:source`, `:display-prompt`, `:client-turn-id`, `:request-headers` | Source (`:user`, `:system`, agent or automation ID map), display string, application turn ID, string-to-string headers | Omit unless needed. |
+
+For example, allow one model turn on an open local session:
+
+```clojure
+(require '[copilot.sdk.helpers :as h])
+
+(defn answer-in-one-turn [session question]
+  (h/query!! session {:prompt question :max-tool-turns 1}))
+```
+
+Tools requested on the last allowed turn still run. If another turn is
+needed, the runtime emits `:copilot/session.error` with `:error-type`
+`"max_tool_turns"` instead of making that model call. Session start and
+resume events can report the session's `:max-tool-turns` in their data.
 
 ## Events and history
 
@@ -1020,28 +1187,34 @@ with an error.
 As on an ordinary core.async channel, a `take!` callback must not block.
 For blocking work, take with `<!!` on a thread your application owns.
 
-An `:on-event` callback reserves one of **16 observer workers per client**,
-even while its session is idle. If all workers are occupied, a create or
-resume with another observer fails with `:observer-capacity`. Closing a
-session lets its worker drain and exit; a blocked callback holds its slot
-until it returns. This is not a limit on sessions without `:on-event`.
-For more event streams on one client, omit `:on-event` and use `subscribe`
-after open or resume, before sending a prompt. A subscription does not
-replay events that arrived before it was attached.
+Use `:events {:on-event f}` at open or resume to receive startup events.
+Unlike this callback, `subscribe` does not replay events from before
+registration. An idle callback reserves no worker. Up to **16 observer
+callbacks per client** can run at once, and only one runs per session handle.
+If all workers are busy, other sessions can still open or resume. Their
+callbacks wait. After each callback, a session with more events goes to
+the back of the queue. A blocked callback keeps its worker until it returns.
 
-Observer callbacks run in order for one session, and their return values
-are ignored. A type check inside a callback also runs after admission to
-the observer's queue. Keep callbacks short; do not
-return a channel expecting the SDK to await its work. A slow observer can
-overflow its bounded queue. A turn's wait normally includes delivery of its
-completion event to that observer. One exception prevents a circular wait:
-if the observer starts a follow-up on the same session and is still handling
-the original event, the follow-up can return when the runtime reply and
-matching event arrive. The observer still receives both events in order.
-Independent callers keep the normal delivery guarantee. If shutdown cancels
+Each observer buffers **64 entries**. A retained startup batch takes one
+entry and runs in order before live events for that session. There is no
+separate client-wide buffer limit. If another event does not fit, the SDK
+stops that observer and discards its pending events. When a worker is free,
+the callback receives `{:error ex}` with `:type :observer-overflow` in
+`(ex-data ex)`, unless delivery was cancelled. Other observers, subscriptions
+and decisions continue.
+
+Keep callbacks short. A type check inside a callback runs after the event
+enters its queue. The SDK ignores the return value, including a channel.
+A turn normally waits for its session's observer to receive the named
+completion event. A turn started by an observer on the **same client** still
+waits for the runtime reply and matching event. If the starting callback
+is still running at that point, the turn does not wait for pending callback
+delivery: all 16 workers could be waiting for turns on another session.
+The target observer still receives events in order. Independent callers,
+observers on other clients, and work that outlives the starting callback
+keep the normal delivery guarantee. If shutdown cancels
 delivery of the completion event, the outstanding turn fails rather than
-returning a successful result. Overflow ends the observer with an explicit error,
-not the other subscribers. A callback exception is logged; it does not turn
+returning a successful result. A callback exception is logged; it does not turn
 a successful runtime response into a failed turn. If application I/O throws
 a nonfatal exception during interruption, the SDK logs its class without
 including the application's exception message. That exception does not turn

@@ -27,7 +27,7 @@
            [java.nio.channels Channels ReadableByteChannel WritableByteChannel ClosedChannelException]
            [java.nio.channels AsynchronousCloseException]
            [java.nio.charset StandardCharsets]
-           [java.util.concurrent ArrayBlockingQueue CompletableFuture LinkedBlockingQueue
+           [java.util.concurrent ArrayBlockingQueue CompletableFuture ConcurrentHashMap LinkedBlockingQueue
             RejectedExecutionException ThreadFactory ThreadPoolExecutor
             ThreadPoolExecutor$AbortPolicy TimeUnit]
            [java.util.concurrent.atomic AtomicLong]
@@ -154,6 +154,7 @@
             notification-thread           ; Thread
             read-thread                   ; Thread
             request-executor              ; bounded pool running reverse request handlers
+            request-cancels               ; cancellable incoming requests by JSON-RPC ID
             rejected-requests             ; AtomicLong of overload-rejected reverse requests
             dropped-notifications])       ; AtomicLong of notifications dropped on a full queue
 
@@ -447,8 +448,9 @@
    non-blocking, order-sensitive SDK bookkeeping before submission. Its optional
    :offer-reply! serializes registration checks and the nonblocking offer of
    a result or error with revocation, after wire conversion.
-   :release! releases any outstanding reservation. These callbacks perform
-   SDK bookkeeping only."
+   :error rejects at ingress without submitting work or acquiring a reservation.
+   :cancel! handles a peer's $/cancelRequest for this exact request.
+   :release! releases any outstanding reservation. Both do SDK bookkeeping only."
   [conn msg]
   (let [{:keys [state-atom]} conn
         ^ThreadPoolExecutor executor (:request-executor conn)
@@ -467,18 +469,34 @@
                           (log/error failure "Reverse request preparation failed" {:method method :id id})
                           (send-reply! conn id nil {:error {:code -32603 :message "Internal error preparing reverse request"}})
                           nil))]
-      (when preparation
-        (let [release! (:release! preparation)
+      (cond
+        (:error preparation) (send-reply! conn id (:offer-reply! preparation) {:error (:error preparation)})
+        preparation
+        (let [{:keys [cancel! release!]} preparation
+              ^ConcurrentHashMap cancels (:request-cancels conn)
+              release-task! (fn [task]
+                              (when cancel! (.remove cancels id [task preparation]))
+                              (when release! (release!)))
               run #(run-request-handler! request-handler conn method id preparation)
-              task (if release!
+              task (if (or cancel! release!)
                      (reify Runnable
-                       (run [_] (try (run) (finally (release!))))
+                       (run [this] (try (run) (finally (release-task! this))))
                        java.lang.AutoCloseable
-                       (close [_] (release!)))
+                       (close [this] (release-task! this)))
                      run)]
+          (when cancel! (.put cancels id [task preparation]))
           (try (.execute executor ^Runnable task)
                (catch RejectedExecutionException _
-                 (try (reject! preparation) (finally (when release! (release!)))))))))))
+                 (try (reject! preparation) (finally (release-task! task))))))))))
+
+(defn- cancel-incoming! [conn id]
+  (when-let [[task {:keys [cancel! offer-reply!]}] (get (:request-cancels conn) id)]
+    (cancel!)
+    ;; Removing a queued request transfers its reply and cleanup to the reader.
+    ;; If a worker already took it, that worker remains the sole reply owner.
+    (when (.remove ^ThreadPoolExecutor (:request-executor conn) ^Runnable task)
+      (try (send-reply! conn id offer-reply! {:error {:code -32800 :message "Request cancelled"}})
+           (finally (.close ^java.lang.AutoCloseable task))))))
 
 (defn- restore-opaque-path
   [raw converted wire-path idiom-path]
@@ -672,11 +690,13 @@
   [conn frame]
   (when-let [msg (locking (:notification-queue conn)
                    (let [msg (parse-frame frame)]
-                     (if (:id msg) msg
+                     (if (or (:id msg) (= "$/cancelRequest" (:method msg))) msg
                          (do (when (:method msg) (enqueue-notification! conn msg)) nil))))]
-    (if (:method msg)
-      (handle-request! conn (normalize-incoming (walk/keywordize-keys msg)))
-      (handle-response! (:state-atom conn) msg))))
+    (cond
+      (nil? (:id msg))
+      (when-some [id (get-in msg [:params "id"])] (cancel-incoming! conn id))
+      (:method msg) (handle-request! conn (normalize-incoming (walk/keywordize-keys msg)))
+      :else (handle-response! (:state-atom conn) msg))))
 
 ;; -----------------------------------------------------------------------------
 ;; Reader and Writer Loops
@@ -835,6 +855,7 @@
                                       default-request-handler-threads)
                                   (or (:request-handler-queue-size options)
                                       default-request-handler-queue-size))
+               :request-cancels (ConcurrentHashMap.)
                :rejected-requests (AtomicLong.)
                :dropped-notifications (AtomicLong.)})]
 

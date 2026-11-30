@@ -53,7 +53,8 @@
         provider (assoc (zipmap [:read-file :write-file :append-file :stat :mkdir :rm :rename
                                  :readdir :readdir-with-types] (repeat (constantly nil)))
                         :exists #(= "/v" %))]
-    (with-runtime fs-options
+    (with-runtime (assoc fs-options :resolve-session-fs-provider
+                         (fn [_] (throw (AssertionError. "Do not bypass a pending session factory"))))
       (fn [c send! next! reply!]
         (let [opening (future (sdk/open-session!!
                                c {:cloud {}
@@ -96,6 +97,96 @@
 
 (defn- try-open [c options]
   (future (try (sdk/open-session!! c options) (catch Exception e e))))
+
+(defn- memory-request [id sid]
+  {:id id :method "memoryStore.store"
+   :params {:sessionId sid :subject "fixture format" :fact "The fixture uses EDN."
+            :reason "It selects the reader." :citations "fixture.edn:1"}})
+
+(deftest memory-writes-are-bound-before-open-and-rebound-only-by-the-owner
+  (let [calls (atom [])
+        writer (fn [owner] (fn [{:keys [session-id]} _] (swap! calls conj [owner session-id])))]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [write! #(send! (memory-request "write" %))
+              open! (fn [sid resume? store]
+                      (let [opts (if store {:state {:memory {:enabled? true :store-memory store}}} {})
+                            f (future (if resume? (sdk/resume-session!! c sid opts)
+                                          (sdk/open-session!! c (assoc opts :session-id sid))))
+                            request (next!)]
+                        (write! sid)
+                        (let [reply (next!)]
+                          (is (= (:id reply) "write"))
+                          (if store (is (= (select-keys reply [:result :error]) {:result nil}))
+                              (is (some? (:error reply)))))
+                        (reply! request {:sessionId sid})
+                        (bounded f)))
+              detach! (fn [s]
+                        (let [f (future (sdk/close!! s)) detach (next!)]
+                          (reply! detach {:success true})
+                          (write! (sdk/session-id s))
+                          (is (some? (:error (next!))))
+                          (bounded f)))]
+          (let [first (open! "one" false (writer :first))]
+            (open! "two" false (writer :second))
+            (detach! first)
+            (detach! (open! "one" true (writer :resumed)))
+            (open! "one" true nil)
+            (write! "two")
+            (is (= (select-keys (next!) [:result :error]) {:result nil}))
+            (is (= @calls [[:first "one"] [:second "two"] [:resumed "one"] [:second "two"]]))))))))
+
+(deftest memory-cancellation-targets-one-rpc-and-detach-revokes-the-rest
+  (let [started (a/chan 2)
+        store (fn [_ {:keys [cancel-ch]}]
+                (let [commit (promise)]
+                  (a/>!! started [cancel-ch commit])
+                  commit))]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [opening (try-open c {:session-id "writes" :state {:memory {:enabled? true :store-memory store}}})
+              _ (reply! (next!) {:sessionId "writes"})
+              session (bounded opening)
+              write! (fn [id]
+                       (send! (memory-request id "writes"))
+                       (let [timeout (a/timeout 3000) [call port] (a/alts!! [started timeout])]
+                         (when-not (= port started) (throw (ex-info "Writer did not start" {})))
+                         call))
+              [cancelled abandoned] (write! 7)
+              [live commit] (write! "7")]
+          (send! {:method "$/cancelRequest" :params {:id 7}})
+          (is (= (select-keys (next!) [:id :error]) {:id 7 :error {:code -32800 :message "Memory store call cancelled"}}))
+          (is (= (a/alts!! [cancelled] :default :open) [nil cancelled]))
+          (deliver abandoned :too-late)
+          (deliver commit 1)
+          (is (= (select-keys (next!) [:id :result :error]) {:id "7" :result nil}))
+          (is (= (first (a/alts!! [live] :default :open)) :open))
+          (let [[signal _] (write! "retired")
+                closing (future (sdk/close!! session))
+                detach (next!)]
+            (is (= (:method detach) "session.detach"))
+            (reply! detach {:success true})
+            (is (some? (:error (next!))))
+            (is (= (a/alts!! [signal] :default :open) [nil signal]))
+            (bounded closing)))))))
+
+(deftest a-memory-write-cannot-outlive-its-client-or-a-refused-open
+  (doseq [end [:refused-open :shutdown]]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [entered (promise)
+              store (fn [_ {:keys [cancel-ch]}] (deliver entered cancel-ch) (a/chan))
+              open (try-open c {:session-id "writer" :state {:memory {:enabled? true :store-memory store}}})
+              create (next!)]
+          (when (= end :shutdown) (reply! create {:sessionId "writer"}) (bounded open))
+          (send! (memory-request 1 "writer"))
+          (let [ch (bounded entered)]
+            (if (= end :shutdown)
+              (sdk/force-close!! c)
+              (do (send! {:id (:id create) :error {:code -32000 :message "Open refused"}})
+                  (is (instance? Exception (bounded open)))
+                  (is (some? (:error (next!))))))
+            (is (= (a/alts!! [ch (a/timeout 3000)]) [nil ch]) end)))))))
 
 (deftest cloud-create-reconciles-early-decisions-before-ordered-delivery
   (with-runtime {}
@@ -297,10 +388,12 @@
 (deftest release-during-held-decision-overflow-preserves-the-whole-observer-batch
   (with-runtime {}
     (fn [c send! next! reply!]
-      (let [seen (atom []) hold (a/chan) full (promise) resume (promise)
+      (let [seen (atom []) observed (promise) hold (a/chan) full (promise) resume (promise)
             ids (mapv str (range 35))
             opening (try-open c {:cloud {} :permissions {:on-request (fn [_ _] hold)}
-                                 :events {:on-event #(swap! seen conj (:id %))}})
+                                 :events {:on-event (fn [{:keys [id]}]
+                                                      (swap! seen conj id)
+                                                      (when (= id "last") (deliver observed @seen)))}})
             create (next!) emit! #(send! {:method "session.event" :params {:sessionId "s" :event %}})
             fail @#'callbacks/fail-session! admit @#'callbacks/try-after-decisions!]
         (try
@@ -308,7 +401,7 @@
           ;; The 35th request exceeds two workers, 16 queued requests and 16 refusals.
           (with-redefs [callbacks/try-after-decisions! (fn [& args] (bounded resume) (apply admit args))
                         callbacks/fail-session! (fn [& args] (deliver full true) (bounded resume) (apply fail args))]
-            (let [[s form observer]
+            (let [[s form]
                   (locking (.-lifecycle c)
                     (send! {:method "session.lifecycle" :params {:sessionId "park" :type "session.updated"}})
                     (emit! {:id "first" :type "session.info"})
@@ -318,7 +411,7 @@
                     (reply! create {:sessionId "s" :capabilities {:ui {:elicitation true}}})
                     (let [s (bounded opening) form (sdk/elicit! s {:message "m" :requested-schema {:type "object"}})]
                       (is (= (:method (next!)) "session.ui.elicitation"))
-                      [s form @(get-in @(:sessions (.-callbacks c)) ["s" :observer :task])]))]
+                      [s form]))]
               (bounded full)
               (let [closing (future (sdk/close!! s)) detach (next!)]
                 (is (= (:method detach) "session.detach"))
@@ -326,8 +419,7 @@
                 (is (= (-> (bounded (future (a/<!! form))) :error ex-data :type) :session-closed))
                 (deliver resume true)
                 (bounded closing)
-                (.get ^java.util.concurrent.Future observer 5 java.util.concurrent.TimeUnit/SECONDS)
-                (is (= @seen (into ["first"] (conj ids "last")))))))
+                (is (= (bounded observed) (into ["first"] (conj ids "last")))))))
           (finally (deliver resume true) (a/close! hold)))))))
 
 (deftest pre-open-events-belong-to-the-configured-observer-not-a-later-subscriber
@@ -1150,6 +1242,127 @@
                       (is (= (bounded new) {:success true}))))))
               (finally (deliver resume true)))))))))
 
+(defn- request-tool! [send! id & [tool-name]]
+  (send! {:method "session.event"
+          :params {:sessionId "s" :event {:type "external_tool.requested"
+                                          :data {:requestId id :toolCallId id :toolName (or tool-name "apply_patch")
+                                                 :arguments {:input id}}}}}))
+
+(deftest live-tool-replacements-take-effect-in-frame-order
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [started (promise) running (a/promise-chan)
+            original {:name "apply_patch" :handler (fn [{:keys [input]} _]
+                                                     (if (= input "running") (do (deliver started true) running)
+                                                         (str "old:" input)))}
+            updated {:name "apply_patch" :only-overrides-built-in-tool? true :parameters {:type "string"}
+                     :handler (fn [input _] (str "new:" input))}
+            opening (try-open c {:session-id "s" :tools {:definitions [original]}})
+            _ (reply! (next!) {:sessionId "s"}) s (bounded opening)]
+        (doseq [invalid [nil [original original]]]
+          (is (= (-> (bounded (future (a/<!! (sdk/set-tools! s invalid)))) :error ex-data :path) [:tools :definitions])))
+        (request-tool! send! "running")
+        (bounded started)
+        (let [change (sdk/set-tools! s [updated {:name "manual"}])
+              frame (next!)
+              rejected (sdk/set-tools! s [original])
+              remove-all (sdk/set-tools! s [])
+              unrelated (sdk/log! s "still usable")]
+          (is (= [(:method frame) (:params frame)]
+                 ["session.tools.set" {:sessionId "s" :tools [{:name "apply_patch" :description "" :hasHandler true
+                                                               :onlyOverridesBuiltInTool true :parameters {:type "string"}}
+                                                              {:name "manual" :description "" :hasHandler false}]}]))
+          (a/close! change)
+          (let [log (next!)] (is (= (:method log) "session.log")) (reply! log {}))
+          (is (nil? (bounded (future (sdk/await!! unrelated)))))
+          ;; Hold publication behind a lifecycle event. The reader still sees
+          ;; each tool request on its own side of the replacement receipt.
+          (locking (.-lifecycle c)
+            (send! {:method "session.lifecycle" :params {:sessionId "barrier" :type "created"}})
+            (request-tool! send! "before")
+            (reply! frame {})
+            (request-tool! send! "after")
+            (request-tool! send! "pending" "manual")
+            (let [bad (next!)]
+              (is (= (count (get-in bad [:params :tools])) 1))
+              (send! {:id (:id bad) :error {:code -32602 :message "Rejected tool"}}))
+            (request-tool! send! "after-rejection")
+            (let [clear (next!)]
+              (is (= (:params clear) {:sessionId "s" :tools []}))
+              (reply! clear {}))
+            (request-tool! send! "removed")
+            (is (= (-> (bounded (future (a/<!! rejected))) :error ex-data :error :code) -32602))
+            (is (= (bounded (future (a/<!! remove-all))) {:ok nil})))
+          (a/>!! running "original result")
+          (let [results (into {} (repeatedly 4 #(let [{:keys [params] :as reply} (next!)]
+                                                  (is (= (:method reply) "session.tools.handlePendingToolCall"))
+                                                  (reply! reply {:success true})
+                                                  [(:requestId params) (:result params)])))]
+            (is (= results {"running" "original result" "before" "old:before"
+                            "after" "new:after" "after-rejection" "new:after-rejection"})))
+          (doseq [id ["pending" "removed"]]
+            (let [manual (future (sdk/respond!! s :tool {:request-id id :result "manual"}))
+                  reply (next!)]
+              (is (= (:params reply) {:sessionId "s" :requestId id :result "manual"}))
+              (reply! reply {:success true})
+              (is (= (bounded manual) {:success true})))))))))
+
+(deftest live-tool-replacements-are-bounded-and-owned-by-the-open-handle
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [opening (try-open c {:session-id "s"}) _ (reply! (next!) {:sessionId "s"}) s (bounded opening)
+            pending (mapv (fn [_] (sdk/set-tools! s [])) (range 64)) first-frame (next!)
+            overflow (bounded (future (a/<!! (sdk/set-tools! s []))))
+            closing (future (sdk/close!! s)) detach (next!)]
+        (is (= (-> overflow :error ex-data :type) :tool-update-capacity))
+        (is (= (:method detach) "session.detach"))
+        (reply! detach {:success true})
+        (bounded closing)
+        (is (= (bounded (future (mapv #(-> (a/<!! %) :error ex-data :type) pending))) (vec (repeat 64 :session-closed))))
+        (let [resuming (future (sdk/resume-session!! c "s" {:tools {:definitions [{:name "apply_patch"
+                                                                                   :handler (constantly "resumed")}]}}))
+              resume (next!)]
+          (reply! resume {:sessionId "s"})
+          (bounded resuming)
+          (reply! first-frame {})
+          (request-tool! send! "fresh")
+          (let [reply (next!)]
+            (is (= (:params reply) {:sessionId "s" :requestId "fresh" :result "resumed"}))
+            (reply! reply {:success true})))))))
+
+(deftest a-traced-send-can-await-an-earlier-tool-replacement
+  (doseq [successor? [false true]]
+    (let [earlier (atom nil) tracing (promise)
+          trace (fn [] (when-let [change @earlier]
+                         (deliver tracing true)
+                         (sdk/await!! change)
+                         {:traceparent "after-replacement"}))]
+      (with-runtime {:observability {:on-get-trace-context trace}}
+        (fn [c _ next! reply!]
+          (let [opening (try-open c {:session-id "s"}) _ (reply! (next!) {:sessionId "s"}) s (bounded opening)
+                pending (when successor? (sdk/set-tools! s []))
+                first-frame (when pending (next!))
+                [log sent] (locking c
+                             ;; Both API calls return before a worker can take the client lock.
+                             (reset! earlier (sdk/set-tools! s [{:name "next"}]))
+                             [(when pending (sdk/log! s "independent"))
+                              (sdk/send! s "use the replacement")])]
+            (bounded tracing)
+            (when pending
+              (let [frame (next!)]
+                (is (= (:method frame) "session.log"))
+                (reply! frame {})
+                (is (= (bounded (future (a/<!! log))) {:ok nil})))
+              (reply! first-frame {})
+              (is (= (bounded (future (a/<!! pending))) {:ok nil})))
+            (let [frame (next!)]
+              (is (= [(:method frame) (get-in frame [:params :tools 0 :name])] ["session.tools.set" "next"]))
+              (reply! frame {}))
+            (let [frame (next!)]
+              (is (= [(:method frame) (get-in frame [:params :traceparent])] ["session.send" "after-replacement"]))
+              (reply! frame {:messageId "sent"}))
+            (is (= (bounded (future (a/<!! sent))) {:ok "sent"}))))))))
+
 (deftest a-running-tool-submits-its-first-result-only-if-still-live
   (doseq [checkpoint? [false true]]
     (with-runtime {}
@@ -1307,6 +1520,46 @@
       (is (= (:method listing) "session.list"))
       (reply! listing {:sessions [{:sessionId id}]})))
   (next!))
+
+(deftest retirement-signals-the-writer-before-cleanup-or-the-delete-reply
+  (doseq [method ["session.detach" "session.delete"]]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [release (a/chan) started (promise) checked (promise) commits (atom [])
+              store (fn [{:keys [subject]} {:keys [cancel-ch]}]
+                      (if (= "prior" subject)
+                        (swap! commits conj :prior)
+                        (do (deliver started true)
+                            (a/go (a/<! release)
+                                  (let [[_ port] (a/alts! [cancel-ch] :default :open)]
+                                    (when-not (= port cancel-ch) (swap! commits conj :late)))
+                                  (deliver checked true)))))
+              opening (try-open c {:session-id "writer" :state {:memory {:enabled? true :store-memory store}}})
+              _ (reply! (next!) {:sessionId "writer"})
+              session (bounded opening)
+              write! #(send! (assoc-in (memory-request % "writer") [:params :subject] %))]
+          (try
+            (write! "prior")
+            (is (= (select-keys (next!) [:id :result]) {:id "prior" :result nil}))
+            (write! "pending")
+            (bounded started)
+            (let [detach? (= method "session.detach")
+                  closing (future (if detach? (sdk/close!! session) (sdk/delete-session!! c "writer")))
+                  request (next-release! next! reply! method "writer")]
+              (locking c
+                (if detach? (reply! request {:success true})
+                    (send! {:method "session.lifecycle" :params {:sessionId "writer" :type "session.deleted"}}))
+                (write! "probe")
+                (loop []
+                  (let [r (next!)]
+                    (is (some? (:error r)))
+                    (when-not (= "probe" (:id r)) (recur))))
+                (a/close! release)
+                (bounded checked)
+                (is (= @commits [:prior]) method))
+              (when-not detach? (reply! request {:success true}))
+              (bounded closing))
+            (finally (a/close! release))))))))
 
 (deftest cloud-create-cannot-replay-across-failure-or-reuse
   (with-runtime {}
@@ -2702,7 +2955,6 @@
               opening (try-open c {:session-id "s" :events {:on-event observer}})
               _ (reply! (next!) {:sessionId "s"}) s (bounded opening) _ (deliver handle s)
               stream (sdk/subscribe s) deadline (a/chan) clock a/timeout
-              worker @(get-in @(:sessions (.-callbacks c)) ["s" :observer :task])
               emit! #(send! {:method "session.event" :params {:sessionId "s" :event {:type "session.info" :id %}}})]
           (try
             (with-redefs [a/timeout (fn [^long ms] (if (= ms 500) (do (reset! drain-timer? true) deadline) (clock ms)))]
@@ -2724,7 +2976,8 @@
               (deliver release :finished)
               (is (= (bounded stopped) (if external-close? :interrupted :finished)))
               (when-not external-close?
-                (.get ^java.util.concurrent.Future worker 5 java.util.concurrent.TimeUnit/SECONDS)
+                (is (.awaitTermination ^java.util.concurrent.ThreadPoolExecutor (:observers (.-callbacks c))
+                                       5 java.util.concurrent.TimeUnit/SECONDS))
                 (is (= @calls ["first"]))))
             (finally (deliver proceed true) (deliver release :finished) (a/close! deadline))))))))
 
@@ -2829,6 +3082,35 @@
                            :response {:type "assistant.message" :data {:content "ok"}}}))
         (is (= (get-in (bounded finished) [:ok :data :content]) "ok"))
         (is (true? (bounded observed)))))))
+
+(deftest independent-foreign-and-expired-observer-turns-still-wait-for-delivery
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (with-runtime {}
+        (fn [other _ _ _]
+          (let [release (promise) local (promise) foreign (promise)
+                opening (try-open c {:session-id "target" :events {:on-event (fn [_] @release)}})
+                _ (reply! (next!) {:sessionId "target"}) target (bounded opening)
+                start #(sdk/start-turn! target %)
+                from-observer! (fn [client f]
+                                 (let [owner (.-callbacks client)
+                                       reg (callbacks/register! owner "source" {:events {:on-event (fn [_] (f))}})]
+                                   (first (callbacks/publish! owner reg {:id "start"}))))]
+            (try
+              (from-observer! other #(do (deliver foreign (start "foreign")) @release))
+              (let [receipt (from-observer! c #(deliver local [(start "returned") (bound-fn [] (start "escaped"))]))]
+                (is (= (bounded (future (a/<!! receipt))) {:ok nil})))
+              (let [[returned escaped] (bounded local)
+                    turns [returned (escaped) (bounded foreign) (start "independent")]]
+                (doseq [request (repeatedly (count turns) next!)]
+                  (let [id (get-in request [:params :prompt])]
+                    (send! {:method "session.event" :params {:sessionId "target" :event {:type "session.idle" :id id}}})
+                    (reply! request {:messageId id :aborted false :completionEventId id})))
+                ;; EOF fails the undelivered receipts, not the four confirmed runtime replies.
+                (send!)
+                (is (= (bounded (future (mapv #(-> % a/<!! :error ex-data :type) turns)))
+                       (repeat (count turns) :observer-drain-timeout))))
+              (finally (deliver release true)))))))))
 
 (deftest explicit-client-close-cancels-observers-already-draining-after-eof
   (doseq [force? [false true]]
@@ -3274,6 +3556,70 @@
           #(swap! released conj :self)))
       #(swap! released conj :other))))
 
+(deftest graceful-close-refills-its-bounded-detach-window
+  (with-runtime {}
+    (fn [c _ next! reply!]
+      (let [ids #{"one" "two" "three"}
+            waiting (promise)
+            alts!! a/alts!!]
+        (doseq [id ids]
+          (let [opening (try-open c {:session-id id})]
+            (reply! (next!) {:sessionId id})
+            (bounded opening)))
+        (with-redefs-fn
+          {#'client/shutdown-detach-limit 2
+           #'a/alts!! (fn [ports & opts]
+                        (when (some #{(:forced @(.-closeHost c))} ports) (deliver waiting true))
+                        (apply alts!! ports opts))}
+          (fn []
+            (let [closing (future (try (sdk/close!! c) (catch Exception e e)))
+                  _ (bounded waiting)
+                  pending (get-in @(:state-atom (.-connection c)) [:connection :pending-requests])
+                  first-request (next!) second-request (next!)]
+              (is (= (frequencies (map :method (vals pending))) {"session.detach" 2}))
+              ;; Leave the first request unanswered. Even a refusal frees the second slot.
+              (reply! second-request {:success false :error "busy"})
+              (let [third-request (next!)
+                    requests [first-request second-request third-request]]
+                (is (= (mapv :method requests) (repeat 3 "session.detach")))
+                (is (= (set (map #(get-in % [:params :sessionId]) requests)) ids))
+                (reply! third-request {:success true})
+                (reply! first-request {:success true})
+                (let [shutdown (next!)]
+                  (is (= (:method shutdown) "runtime.shutdown"))
+                  (reply! shutdown {}))
+                (is (= (ex-data (bounded closing))
+                       {:session-id (get-in second-request [:params :sessionId]) :reason "busy"}))))))))))
+
+(deftest the-detach-deadline-retires-hooks-even-for-sessions-still-waiting-for-a-slot
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (doseq [id ["held" "deleting"]]
+        (let [opening (try-open c {:session-id id :hooks {:handlers {:on-session-end (constantly {})}}})]
+          (reply! (next!) {:sessionId id})
+          (bounded opening)))
+      (let [deleting (future (try (sdk/delete-session!! c "deleting") (catch Exception e (:type (ex-data e)))))
+            inventory (next!)
+            deadline (a/chan) clock a/timeout]
+        (with-redefs-fn
+          {#'client/shutdown-detach-limit 1}
+          (fn []
+            (let [[closing detach]
+                  (with-redefs [a/timeout (fn [^long ms] (if (= ms 10000) deadline (clock ms)))]
+                    (let [closing (future (try (sdk/close!! c) (catch Exception e e)))]
+                      [closing (next!)]))]
+              (is (= [(:method detach) (:params detach)] ["session.detach" {:sessionId "held"}]))
+              (reply! inventory {:sessions []})
+              (is (= (bounded deleting) :session-delete-unconfirmed))
+              (a/close! deadline)
+              (let [shutdown (next!)]
+                (is (= (:method shutdown) "runtime.shutdown"))
+                (send! {:id "late" :method "hooks.invoke"
+                        :params {:sessionId "deleting" :hookType "sessionEnd" :input {}}})
+                (is (= (get-in (next!) [:error :code]) -32001))
+                (reply! shutdown {}))
+              (is (= (ex-message (bounded closing)) "Session detach deadline expired")))))))))
+
 (deftest graceful-close-drains-storage-and-only-the-open-sessions-end-hook
   (with-runtime fs-options
     (fn [c send! next! reply!]
@@ -3381,6 +3727,114 @@
             (is (= (@store "/last") "saved"))))
         (is (= (ex-message (bounded closing)) "Runtime did not detach the session"))
         (is (not (contains? @(.-lifecycle s) :reverse-token)))))))
+
+(deftest stalled-memory-writes-leave-capacity-for-attached-sessions
+  (let [entered (java.util.concurrent.CountDownLatch. 2) release (promise) interrupted (promise) commit (a/promise-chan)
+        provider (memory-fs/provider (atom {"/" nil}))
+        store (fn [{:keys [subject]} _]
+                (.countDown entered)
+                (if (= subject "slow")
+                  (try @release (catch InterruptedException _ (deliver interrupted true) @release))
+                  commit))
+        busy {:error {:code -32603 :message "Memory store callback failed"}}]
+    (with-runtime (assoc fs-options :resolve-session-fs-provider (constantly provider))
+      (fn [c send! next! reply!]
+        (let [write! #(send! (assoc-in (memory-request % "A") [:params :subject] %))
+              exists! #(send! {:id % :method "sessionFs.exists" :params {:sessionId % :path "/"}})
+              replies #(into {} (map (juxt :id (fn [r] (select-keys r [:error :result])))) (repeatedly % next!))]
+          (try
+            (doseq [[sid state] [["A" {:memory {:enabled? true :store-memory store}}] ["B" {}]]]
+              (let [opening (try-open c {:session-id sid :state (assoc state :create-session-fs-provider provider)})]
+                (reply! (next!) {:sessionId sid})
+                (bounded opening)))
+            (write! "slow")
+            (write! "pending")
+            (is (.await entered 3 java.util.concurrent.TimeUnit/SECONDS))
+            (write! "third")
+            (write! "fourth")
+            (exists! "detached")
+            (exists! "B")
+            (is (= (replies 4) {"third" busy "fourth" busy "B" {:result {:exists true}}
+                                "detached" {:error {:code -32000 :message "Session filesystem resolver is busy"}}}))
+            (send! {:method "$/cancelRequest" :params {:id "slow"}})
+            (is (= (get-in (next!) [:error :code]) -32800))
+            (is (true? (bounded interrupted)))
+            (write! "still-full")
+            (is (= (replies 1) {"still-full" busy}))
+            (a/>!! commit 1)
+            (is (= (replies 1) {"pending" {:result nil}}))
+            (exists! "detached")
+            (is (= (replies 1) {"detached" {:result {:exists true}}}))
+            (finally (deliver release true) (a/close! commit))))))))
+
+(deftest detached-filesystem-admission-preserves-attached-io-and-ends-at-shutdown
+  (let [entered (java.util.concurrent.CountDownLatch. 2)
+        releases {"one" (promise) "two" (promise)}
+        interrupted (promise)
+        writes (atom {})
+        detached (memory-fs/provider writes)
+        resolve! (fn [id]
+                   (when-let [gate (get releases id)]
+                     (.countDown entered)
+                     (try (bounded gate) (catch InterruptedException _ (deliver interrupted id))))
+                   detached)]
+    (with-runtime (assoc fs-options :resolve-session-fs-provider resolve!)
+      (fn [c send! next! reply!]
+        (let [attached (atom {})
+              opening (try-open c {:session-id "attached"
+                                   :state {:create-session-fs-provider (memory-fs/provider attached)}})
+              write! (fn [id path] (send! {:id path :method "sessionFs.writeFile"
+                                           :params {:sessionId id :path path :content id}}))]
+          (try
+            (reply! (next!) {:sessionId "attached"})
+            (bounded opening)
+            (write! "one" "/first")
+            (write! "two" "/revoked")
+            (when-not (.await entered 3 java.util.concurrent.TimeUnit/SECONDS)
+              (throw (ex-info "Detached requests were not admitted" {})))
+            (write! "surplus" "/surplus")
+            (is (= (get-in (next!) [:error :code]) -32000))
+            (let [closing (future (sdk/close!! c))
+                  detach (next!)]
+              (is (= (:method detach) "session.detach"))
+              (write! "attached" "/before-ack")
+              (is (= (select-keys (next!) [:id :result]) {:id "/before-ack" :result nil}))
+              (deliver (releases "one") true)
+              (is (= (select-keys (next!) [:id :result]) {:id "/first" :result nil}))
+              (reply! detach {:success true})
+              (let [shutdown (next!)]
+                (is (= (:method shutdown) "runtime.shutdown"))
+                (write! "attached" "/after-detach")
+                (is (= (select-keys (next!) [:id :result]) {:id "/after-detach" :result nil}))
+                (locking c
+                  (reply! shutdown {})
+                  (write! "attached" "/after-shutdown")
+                  (is (= (into {} (map (juxt :id #(get-in % [:error :code]))) [(next!) (next!)])
+                         {"/revoked" -32001 "/after-shutdown" -32001}))))
+              (is (nil? (bounded closing))))
+            (is (= (bounded interrupted) "two"))
+            (is (= @attached {"/" nil "/before-ack" "attached"}))
+            (is (= @writes {"/" nil "/first" "one" "/after-detach" "attached"}))
+            (finally (doseq [gate (vals releases)] (deliver gate true)))))))))
+
+(deftest force-close-and-eof-interrupt-a-running-filesystem-resolver
+  (doseq [eof? [false true]]
+    (let [entered (promise) release (promise) interrupted (promise) writes (atom {})
+          resolve! (fn [id]
+                     (deliver entered id)
+                     (try (bounded release) (catch InterruptedException _ (deliver interrupted true)))
+                     (memory-fs/provider writes))]
+      (with-runtime (assoc fs-options :resolve-session-fs-provider resolve!)
+        (fn [c send! _ _]
+          (try
+            (send! {:id "pending" :method "sessionFs.writeFile"
+                    :params {:sessionId "detached" :path "/late" :content "discard"}})
+            (is (= (bounded entered) "detached"))
+            (if eof? (send!) (sdk/force-close!! c))
+            (is (true? (bounded interrupted)))
+            (when eof? (sdk/force-close!! c))
+            (is (empty? @writes))
+            (finally (deliver release true))))))))
 
 (deftest rollback-keeps-final-storage-only-until-confirmed-release
   (doseq [detached? [false true]]

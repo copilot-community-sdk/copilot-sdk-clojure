@@ -23,6 +23,29 @@
         (throw (ex-info "Expected a Clojure event map" {:class (type event)})))
       {:type (:type event) :content (get-in event [:data :content])})))
 
+(defn- budgeted-turns! [base-url prompt]
+  (let [errors (a/chan 2)
+        calls (atom [])
+        tool {:description "Return a fixture value." :parameters {:type "object" :properties {}}
+              :skip-permission? true :handler (fn [_ ctx] (swap! calls conj (:tool-name ctx)) "done")}
+        definitions [(assoc tool :name "fixture_ordinary" :overrides-built-in-tool? true)
+                     (assoc tool :name "fixture_conditional" :only-overrides-built-in-tool? true)
+                     (assoc tool :name "fixture_both" :overrides-built-in-tool? true :only-overrides-built-in-tool? true)]
+        opts (-> (session-options base-url)
+                 (assoc :execution {:max-tool-turns 0}
+                        :tools {:available-tools (mapv #(str "custom:" (:name %)) definitions)
+                                :definitions definitions})
+                 (assoc-in [:events :on-event] (fn [{:keys [type data]}]
+                                                 (when (= type :copilot/session.error)
+                                                   (a/put! errors (:error-type data))))))]
+    (h/with-conversation [s {:client (client-options) :session opts}]
+      (let [send-until-error (fn [m]
+                               (sdk/await!! (sdk/send! s m))
+                               (first (a/alts!! [errors (a/timeout 15000)])))
+            zero (send-until-error "This request must not reach the model.")
+            one (send-until-error {:prompt prompt :max-tool-turns 1})]
+        {:zero zero :one one :calls @calls}))))
+
 (def ^:private tool-name "fixture_lookup")
 (def ^:private tickets
   [["call-fixture-17" "NW-17" "zone:17/northwest"]
@@ -37,6 +60,20 @@
    :definitions [{:name tool-name :description "Look up a fixture ticket."
                   :parameters {:type "object" :properties {:ticketCode {:type "string"}} :required ["ticketCode"]}
                   :handler handler}]})
+
+(defn- replace-tool-turns! [base-url prompt]
+  (let [[_ ticket result] (first tickets)
+        [lookup] (:definitions (fixture-tools (fn [args _] (when (= (:ticketCode args) ticket) result))))
+        opts (assoc (session-options base-url)
+                    :tools {:available-tools ["custom:initial" (str "custom:" tool-name)]
+                            :definitions [(assoc lookup :name "initial")]})]
+    (h/with-conversation [s {:client (client-options) :session opts}]
+      (let [ask #(h/query!! s prompt)
+            before (ask)
+            _ (sdk/await!! (sdk/set-tools! s [(assoc lookup :skip-permission? true) {:name "not_allowed"}]))
+            replaced (ask)]
+        (sdk/await!! (sdk/set-tools! s []))
+        [before replaced (ask)]))))
 
 (defn- tool-turn! [base-url prompt]
   (let [calls (atom [])
@@ -60,6 +97,25 @@
                           :permissions {:on-request authorize}
                           :tools (fixture-tools handler)})]
     {:event event :calls @calls :permissions @permissions}))
+
+(def ^:private memory-facts
+  {"approved" "Fixture records use EDN." "denied" "Fixture output uses tabs."
+   "failed" "Fixture examples use dots."})
+
+(defn- memory-turn! [base-url prompt]
+  (let [activity (atom [])
+        store (fn [{:keys [fact session-id]} _]
+                (swap! activity conj [:write fact session-id])
+                (when (= fact (memory-facts "failed"))
+                  (throw (ex-info "fixture-internal-write-error" {}))))
+        consent (fn [{:keys [kind fact]} _]
+                  (swap! activity conj [:consent kind fact])
+                  {:kind (if (and (= kind "memory") (#{(memory-facts "approved") (memory-facts "failed")} fact))
+                           :approve-once :reject)})]
+    (run-turn! base-url prompt {:session-id "fixture-memory" :state {:memory {:enabled? true :store-memory store}}
+                                :tools {:available-tools ["builtin:store_memory" "builtin:vote_memory"]}
+                                :permissions {:on-request consent}})
+    @activity))
 
 (defn- request-id!! [requested turn call-id ticket]
   (let [[data port] (a/alts!! [requested turn] :priority true)]
@@ -146,7 +202,10 @@
    (try
      (spit "result.edn" (pr-str (case mode
                                   "text" (run-turn! base-url prompt {})
+                                  "budget" (budgeted-turns! base-url prompt)
                                   "tool" (tool-turn! base-url prompt)
+                                  "replace-tools" (replace-tool-turns! base-url prompt)
+                                  "memory" (memory-turn! base-url prompt)
                                   "manual-resume" (manual-resume-turn! base-url prompt)
                                   "continue-permission" (continue-permission! base-url prompt))))
      (finally (shutdown-agents)))))
@@ -164,6 +223,19 @@
     ;; The runtime can prepend a timestamp and context to the user message.
     (is (= (last (str/split-lines (:content last-message))) fixture/prompt))
     (is (= event {:type :copilot/assistant.message :content fixture/answer}))))
+
+(deftest ^:native native-logical-model-turn-budget
+  (let [{:keys [event requests]} (fixture/exercise-turn!
+                                  ["-m" "github.copilot-sdk.native-offline-test" "budget"]
+                                  (fn [history]
+                                    (when (> (count history) 1) (throw (ex-info "Turn exceeded its model budget" {})))
+                                    [[{:role "assistant" :tool_calls [{:index 0 :id "call-one" :type "function"
+                                                                       :function {:name "fixture_ordinary" :arguments "{}"}}]}]
+                                     "tool_calls"]))]
+    (is (= event {:zero "max_tool_turns" :one "max_tool_turns" :calls ["fixture_ordinary"]}))
+    (is (= (count requests) 1))
+    (is (= (mapv #(get-in % [:function :name]) (:tools (first requests))) ["fixture_ordinary"]))
+    (is (= (last (str/split-lines (:content (last (:messages (first requests)))))) fixture/prompt))))
 
 (defn- tool-model [calls history]
   (let [request (peek history)]
@@ -198,6 +270,43 @@
                                                 :worker "copilot-native-request"})
                              tickets))))
     (is (= event {:type :copilot/assistant.message :content "Lookup confirmed."}))))
+
+(deftest ^:native native-offline-live-tool-replacement
+  (let [{:keys [event requests]}
+        (fixture/exercise-turn! ["-m" "github.copilot-sdk.native-offline-test" "replace-tools"]
+                                (fn [history]
+                                  (case (count history)
+                                    1 [[{:role "assistant" :content "Initial."}] "stop"]
+                                    4 [[{:role "assistant" :content "Removed."}] "stop"]
+                                    (tool-model (take 1 tickets) (subvec history 1)))))]
+    (is (= event ["Initial." "Lookup confirmed." "Removed."]))
+    (is (= (mapv (fn [request] (mapv #(get-in % [:function :name]) (:tools request))) requests)
+           [["initial"] [tool-name] [tool-name] []]))))
+
+(deftest ^:native native-memory-writes-require-runtime-validation-and-consent
+  (let [requests-tool
+        (fn [history]
+          (if-let [id (get ["approved" "invalid" "failed" "denied"] (dec (count history)))]
+            [[{:role "assistant"
+               :tool_calls [{:index 0 :id id :type "function"
+                             :function {:name "store_memory"
+                                        :arguments (json/write-str
+                                                    (cond-> {:subject "fixture format" :citations "fixture.edn:1"
+                                                             :reason "It selects the fixture reader."}
+                                                      (memory-facts id) (assoc :fact (memory-facts id))))}}]}]
+             "tool_calls"]
+            [[{:role "assistant" :content "Finished."}] "stop"]))
+        {:keys [event requests]} (fixture/exercise-turn! ["-m" "github.copilot-sdk.native-offline-test" "memory"] requests-tool)
+        results (into {} (comp (filter #(= "tool" (:role %))) (map (juxt :tool_call_id :content)))
+                      (:messages (last requests)))]
+    (is (= (mapv #(get-in % [:function :name]) (:tools (first requests))) ["store_memory"]))
+    (is (= event [[:consent "memory" (memory-facts "approved")] [:write (memory-facts "approved") "fixture-memory"]
+                  [:consent "memory" (memory-facts "failed")] [:write (memory-facts "failed") "fixture-memory"]
+                  [:consent "memory" (memory-facts "denied")]]))
+    (is (str/includes? (get results "invalid" "") "fact: Required"))
+    (is (= (select-keys results ["approved" "failed"])
+           {"approved" "Memory stored successfully."
+            "failed" "Unable to store memory because the memory store reported an error."}))))
 
 (deftest ^:native native-offline-handlerless-resume-permission
   (let [{:keys [event]} (fixture/exercise-turn!

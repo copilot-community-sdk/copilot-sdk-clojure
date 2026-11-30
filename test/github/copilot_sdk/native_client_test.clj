@@ -286,6 +286,44 @@
                (finally (sdk/force-close!! c)))))
       (finally (rpc/disconnect conn) (is (= @closed 1))))))
 
+(deftest detached-filesystem-requests-require-fresh-authorized-providers
+  (let [fs {:initial-cwd "/" :session-state-path "/state" :conventions "posix"
+            :capabilities {:read-file-range true}}
+        provider #(assoc (memory-fs/provider (atom {"/note" %})) :read-file-range (fn [_ _ _]))
+        stores (atom {"Work" (provider "first") "work" (provider "second")})
+        registration (promise)
+        lookups (atom [])
+        resolve! (fn [id]
+                   (swap! lookups conj id)
+                   (case id
+                     "denied" (throw (ex-info "private tenant detail" {}))
+                     "invalid" (memory-fs/provider (atom {}))
+                     (get @stores id)))]
+    (with-redefs [host/open! (fn [_] (throw (AssertionError. "Invalid resolver acquired the host")))]
+      (doseq [opts [{:resolve-session-fs-provider resolve!}
+                    {:session-fs fs :resolve-session-fs-provider nil}
+                    {:session-fs fs :resolve-session-fs-provider {}}
+                    {:session-fs fs :resolve-session-fs-provider (fn [])}]]
+        (is (thrown? clojure.lang.ExceptionInfo (sdk/open-client!! (assoc opts :mode :coding-agent))))))
+    (with-runtime {:session-fs fs :resolve-session-fs-provider resolve!}
+      (fn [method params]
+        (when (= method "sessionFs.setProvider")
+          (deliver registration params)
+          (a/go {:result {:success true}})))
+      (fn [c peer]
+        (let [read! #(take!! (rpc/send-request peer "sessionFs.readFile" {:session-id % :path "/note"}))]
+          (is (= (bounded registration) fs))
+          (is (thrown? clojure.lang.ExceptionInfo (sdk/open-session!! c {:session-id "Work"})))
+          (is (thrown? clojure.lang.ExceptionInfo (sdk/resume-session!! c "Work" {})))
+          (is (= (mapv read! ["Work" "work"]) [{:result {:content "first"}} {:result {:content "second"}}]))
+          (swap! stores dissoc "Work")
+          (doseq [id ["Work" "denied" "invalid"]]
+            (is (= (:error (read! id)) {:code -32603 :message "Reverse callback failed"}) id))
+          (doseq [id [nil 1 " "]]
+            (is (= (get-in (read! id) [:error :code]) -32602)))
+          (is (some? (:error (take!! (rpc/send-request peer "gitHubToken.getToken" {:session-id "work"})))))
+          (is (= @lookups ["Work" "work" "Work" "denied" "invalid"])))))))
+
 (deftest queued-form-uses-the-current-host-capability
   (let [headers (atom {}) gate (a/promise-chan) forms (atom [])]
     (with-runtime {:observability {:on-get-trace-context #(deref headers)}}
@@ -522,6 +560,24 @@
     (with-runtime {}
       (fn [method _] (when (= method "status.get") (a/go {:result result})))
       (fn [c _] (is (= (sdk/await!! (sdk/status c)) result))))))
+
+(deftest github-oauth-identity-is-only-sent-on-connect
+  (doseq [[github expected] [[{} {}]
+                             [{:client-id "app"} {:github-client-id "app"}]
+                             [{:client-id " app " :client-secret "\u00a0fixture-secret\ufeff"}
+                              {:github-client-id " app " :github-client-secret "\u00a0fixture-secret\ufeff"}]]]
+    (let [connect (promise)]
+      (with-runtime {:github github :client-info {:application-name "editor"}}
+        (fn [m p] (when (= m "connect") (deliver connect p)) nil)
+        (fn [_ _] (is (= (bounded connect) (assoc expected :client-info {:editor-name "editor"})))))))
+  (with-redefs [host/open! (fn [_] (throw (AssertionError. "Validation must precede host startup")))]
+    (doseq [github [{:client-secret "fixture-secret"} {:client-id nil} {:client-id " "} {:client-id "\u00a0"}
+                    {:client-id "app" :client-secret nil} {:client-id "app" :client-secret false}
+                    {:client-id "app" :client-secret "\ufeff"}]]
+      (let [e (try (sdk/open-client!! {:mode :coding-agent :github github}) nil
+                   (catch clojure.lang.ExceptionInfo e e))]
+        (is (= (first (:path (ex-data e))) :github))
+        (is (not (str/includes? (pr-str [(ex-message e) (ex-data e)]) "fixture-secret")))))))
 
 (deftest blocked-session-transitions-leave-unrelated-sessions-usable
   (let [wire (a/chan 8)]
@@ -1101,18 +1157,36 @@
   (with-runtime {}
     (constantly nil)
     (fn [c conn]
-      (let [observed {:events {:on-event (constantly nil)}}]
-        (dotimes [i 16] (sdk/open-session!! c (assoc observed :session-id (str "observed-" i))))
-        (is (= (try (sdk/open-session!! c (assoc observed :session-id "extra"))
-                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e))))
-               :observer-capacity))
-        (with-open [s (sdk/open-session!! c {:session-id "extra"})]
-          (let [stream (sdk/subscribe s)]
-            (try
-              (rpc/send-notification conn "session.event"
-                                     {:session-id "extra" :event {:id "after-subscribe" :type "session.info" :data {}}})
-              (is (= (:id (take!! stream)) "after-subscribe"))
-              (finally (a/close! stream)))))))))
+      (let [ids (mapv #(str "observed-" %) (range 16))
+            entered (a/chan 16) delivered (a/chan 3)
+            release-one (promise) release-rest (promise)
+            extra-opts {:events {:on-event #(a/offer! delivered (:id %))}}
+            emit! #(rpc/send-notification conn "session.event"
+                                          {:session-id %1 :event {:id %2 :type "session.info"}})]
+        (doseq [session-id ids]
+          (sdk/open-session!! c {:session-id session-id
+                                 :events {:on-event (fn [{:keys [id]}]
+                                                      (if (= id "hold")
+                                                        (do (a/offer! entered session-id)
+                                                            @(if (= session-id (first ids)) release-one release-rest))
+                                                        (a/offer! delivered id)))}}))
+        (with-open [_ (sdk/open-session!! c (assoc extra-opts :session-id "extra"))]
+          (is (zero? (.getTaskCount ^java.util.concurrent.ThreadPoolExecutor (:observers (.-callbacks c))))))
+        (try
+          (doseq [id ids] (emit! id "hold"))
+          (is (= (set (repeatedly 16 #(take!! entered))) (set ids)))
+          (with-open [extra (sdk/resume-session!! c "extra" extra-opts)]
+            (let [stream (sdk/subscribe extra)]
+              (try
+                (emit! (first ids) "again")
+                (emit! "extra" "one")
+                (emit! "extra" "two")
+                (is (= (mapv :id (repeatedly 2 #(take!! stream))) ["one" "two"]))
+                (is (nil? (a/poll! delivered)))
+                (deliver release-one true)
+                (is (= (vec (repeatedly 3 #(take!! delivered))) ["one" "again" "two"]))
+                (finally (a/close! stream)))))
+          (finally (deliver release-one true) (deliver release-rest true)))))))
 
 (deftest terminal-observer-errors-do-not-replace-a-structured-turn-result
   (let [wire (a/chan 1)]
@@ -1134,6 +1208,40 @@
                                     :response {:type "assistant.message" :data {:content "{}"}}}})
             (rpc/send-notification conn "session.event" {:session-id "typed" :event {:type "session.idle" :id "fence"}})
             (is (= (get-in (take!! op) [:ok :data :content]) "{}"))))))))
+
+(deftest all-observer-workers-can-await-turns-on-another-observed-session
+  (let [requests (a/chan 16)]
+    (with-runtime {}
+      (fn [method {:keys [prompt]}]
+        (when (= method "session.sendAndWait")
+          (let [reply (a/promise-chan)] (a/offer! requests [prompt reply]) reply)))
+      (fn [c conn]
+        (let [ids (mapv #(str "source-" %) (range 16))
+              returned (a/chan 16) observed (a/chan 16) release (promise)
+              target (sdk/open-session!! c {:session-id "target" :events {:on-event #(a/offer! observed (:id %))}})
+              stream (sdk/subscribe target)
+              await-turn (fn [id]
+                           (try (sdk/send-and-wait!! target {:prompt id :timeout-ms 5000})
+                                (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+              emit! #(rpc/send-notification conn "session.event" {:session-id %1 :event {:type %2 :id %3}})]
+          (try
+            (doseq [id ids]
+              (sdk/open-session!! c {:session-id id
+                                     :events {:on-event #(when (= "start" (:id %))
+                                                           (a/offer! returned [id (await-turn id)])
+                                                           @release)}}))
+            (doseq [id ids] (emit! id "session.info" "start"))
+            (let [replies (into {} (repeatedly 16 #(take!! requests)))]
+              ;; Overflow settles the first source receipt, but its handler still owns a worker.
+              (dotimes [n 65] (emit! (first ids) "session.info" (str n)))
+              (doseq [id ids] (emit! "target" "session.idle" id))
+              (is (= (mapv :id (repeatedly 16 #(take!! stream))) ids))
+              (doseq [id ids] (a/put! (replies id) {:result {:message-id id :aborted false :completion-event-id id}}))
+              (is (= (into {} (repeatedly 16 #(take!! returned))) (zipmap ids (repeat nil))))
+              (is (nil? (a/poll! observed)))
+              (deliver release true)
+              (is (= (vec (repeatedly 16 #(take!! observed))) ids)))
+            (finally (deliver release true) (a/close! stream))))))))
 
 (defn -main [base-url prompt]
   (try

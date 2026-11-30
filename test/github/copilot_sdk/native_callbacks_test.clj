@@ -388,6 +388,32 @@
           (is (= :observer-overflow (-> (deref terminal 5000 :timeout) :error ex-data :type)))
           (finally (.countDown release)))))))
 
+(deftest waiting-observers-can-be-cancelled-or-overflow-before-a-worker-is-free
+  (with-peer
+    (fn [_ _ owner _]
+      (let [^ThreadPoolExecutor pool (:observers owner)
+            _ (.setCorePoolSize pool 1)
+            entered (promise) release (promise) calls (a/chan 4)
+            blocker (cb/register! owner "blocker" {:events {:on-event (fn [_] (deliver entered true) @release)}})
+            observe #(cb/register! owner "other" {:events {:on-event (fn [e] (a/offer! calls e))}})]
+        (try
+          (cb/publish! owner blocker {:id "hold"})
+          (is (true? (deref entered 5000 false)))
+          (let [old (observe) [receipt] (cb/publish! owner old {:id "cancelled"})]
+            (cb/unregister! owner old)
+            (is (= (-> receipt take!! :error ex-data :type) :session-closed))
+            (is (.isEmpty (.getQueue pool))))
+          (let [reg (observe)
+                receipts (mapv #(first (cb/publish! owner reg {:id %})) (range 64))]
+            (is (not-any? a/poll! receipts))
+            (let [[extra] (cb/publish! owner reg {:id 64})
+                  cause (:error (take!! extra))]
+              (is (= (ex-data cause) {:type :observer-overflow :session-id "other" :event-id 64}))
+              (is (every? #(identical? (:error (take!! %)) cause) receipts))
+              (deliver release true)
+              (is (identical? (:error (take!! calls)) cause))))
+          (finally (deliver release true)))))))
+
 (deftest interaction-broadcasts-use-their-own-result-contracts
   (with-peer
     (fn [_ _ owner replies]
@@ -597,18 +623,39 @@
           (finally (.countDown release)))))))
 
 (deftest apply-patch-string-override-keeps-original-invocation-arguments
+  (doseq [override [:overrides-built-in-tool? :only-overrides-built-in-tool?]]
+    (with-peer
+      (fn [_ _ owner replies]
+        (let [wrapped {:input "patch text"}
+              reg (cb/register! owner "s" {:tools {:definitions
+                                                   [{:name "apply_patch" override true
+                                                     :parameters {"type" "string"}
+                                                     :handler (fn [input {:keys [arguments]}]
+                                                                (is (= arguments wrapped))
+                                                                input)}]}})]
+          (cb/publish! owner reg (update (tool-event "patch") :data assoc :tool-name "apply_patch" :arguments wrapped))
+          (is (= (take!! replies)
+                 ["session.tools.handlePendingToolCall" {:session-id "s" :request-id "patch" :result "patch text"}])))))))
+
+(deftest extension-launch-approval-scopes
   (with-peer
     (fn [_ _ owner replies]
-      (let [wrapped {:input "patch text"}
-            reg (cb/register! owner "s" {:tools {:definitions
-                                                 [{:name "apply_patch" :overrides-built-in-tool? true
-                                                   :parameters {"type" "string"}
-                                                   :handler (fn [input {:keys [arguments]}]
-                                                              (is (= wrapped arguments))
-                                                              input)}]}})]
-        (cb/publish! owner reg (update (tool-event "patch") :data assoc :tool-name "apply_patch" :arguments wrapped))
-        (is (= ["session.tools.handlePendingToolCall" {:session-id "s" :request-id "patch" :result "patch text"}]
-               (take!! replies)))))))
+      (let [request {:kind "extension-launch" :extension-name "plugin:reviewer"}
+            scope {:kind :extension-launch :extension-name "plugin:reviewer"}
+            reg (cb/register! owner "s" {:permissions
+                                         {:on-request (fn [p _]
+                                                        (is (= p request))
+                                                        {:kind :approve-for-session :approval scope})}})
+            manual (cb/register! owner "manual" {:continue-pending-work? true})
+            respond #(take!! (cb/respond! owner manual :permission
+                                          {:request-id "saved" :result {:kind :approved-for-location
+                                                                        :approval % :location-key "/project"}}))]
+        (cb/publish! owner reg (assoc-in (permission-event "launch") [:data :permission-request] request))
+        (is (= (:result (second (take!! replies))) {:kind "approve-for-session" :approval request}))
+        (is (some? (:error (respond (assoc scope :kind :extension-permission-access)))))
+        (is (= (respond scope) {:ok {:success true}}))
+        (is (= (:result (second (take!! replies)))
+               {:kind "approved-for-location" :approval request :location-key "/project"}))))))
 
 (deftest unregister-cancels-manual-wait-and-removes-pending-rpc
   (with-peer
@@ -670,6 +717,29 @@
                    [:observer-drain-timeout :observer-drain-timeout]))
             (is (nil? @(:sessions owner))))
           (finally (deliver release true)))))))
+
+(deftest eof-drains-ready-sessions-fairly-during-startup-replay
+  (with-peer
+    (fn [_ _ owner _]
+      (let [entered (promise) release (promise) seen (atom [])
+            batch (cb/register! owner "batch" {:events {:on-event (fn [{:keys [id]}]
+                                                                     (swap! seen conj id)
+                                                                     (when (= id "early-1")
+                                                                       (deliver entered true) @release))}})
+            other (cb/register! owner "other" {:events {:on-event #(swap! seen conj (:id %))}})
+            deadline (a/chan) clock a/timeout]
+        (.setCorePoolSize ^ThreadPoolExecutor (:observers owner) 1)
+        (try
+          (cb/publish-held! owner batch [{:id "early-1"} {:id "early-2"}])
+          (is (true? (deref entered 5000 false)))
+          (let [[last-receipt] (cb/publish! owner batch {:id "live"})
+                [other-receipt] (cb/publish! owner other {:id "other"})]
+            (with-redefs [a/timeout (fn [^long ms] (if (= ms 500) deadline (clock ms)))]
+              (cb/finish-input! owner))
+            (deliver release true)
+            (is (= (take!! other-receipt) (take!! last-receipt) {:ok nil}))
+            (is (= @seen ["early-1" "other" "early-2" "live"])))
+          (finally (deliver release true) (a/close! deadline)))))))
 
 (deftest observer-receipt-tracks-that-sessions-ordered-delivery
   (with-peer

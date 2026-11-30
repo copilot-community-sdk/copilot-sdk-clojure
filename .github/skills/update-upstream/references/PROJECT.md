@@ -157,6 +157,15 @@ against that baseline; `native_certification_test.clj` verifies both pins.
 The absence of new client methods does not establish identical behavior:
 also compare event delivery before an owning session registers.
 
+For 2.0.4, `test/resources/native_2_0_4_delta.edn` compares the two public
+snapshots. Verify both release and `sdk-snapshot` tags and the promoted
+commit's `SDK-Release-Identity` trailer. Its build-source SHA need not be
+a commit in the public mirror. Only the current release check should compare
+the working tree's schema pin with its target engine.
+Check the separate decisions for [live tool replacement](../../../../doc/adr/2026-11-29-live-tool-replacement.md)
+and [application-owned memory writes](../../../../doc/adr/2026-11-29-application-owned-memory.md)
+when recertifying these opt-ins; neither belongs in the stable parity claim.
+
 ## Deterministic Outputs
 
 Schemas, generated Clojure, API snapshots, and generated docs are outputs of

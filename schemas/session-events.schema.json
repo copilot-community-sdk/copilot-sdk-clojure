@@ -1899,6 +1899,11 @@
     "AssistantTurnStartData": {
       "type": "object",
       "properties": {
+        "toolTurnBudget": {
+          "$ref": "#/definitions/ToolTurnBudget",
+          "description": "Maximum and consumed logical model turns for the active request.",
+          "visibility": "internal"
+        },
         "turnId": {
           "type": "string",
           "description": "Identifier for this turn within the agentic loop, typically a stringified turn number"
@@ -1925,7 +1930,14 @@
       ],
       "additionalProperties": false,
       "description": "Turn initialization metadata including identifier and interaction tracking",
-      "title": "AssistantTurnStartData"
+      "title": "AssistantTurnStartData",
+      "x-legacy-parameters": [
+        "turnId",
+        "model",
+        "interactionId",
+        "parentToolCallId",
+        "agentMode"
+      ]
     },
     "AssistantTurnStartEvent": {
       "type": "object",
@@ -2101,7 +2113,7 @@
         "inputTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of input tokens consumed"
+          "description": "Total input tokens consumed, including cache-read and cache-write tokens"
         },
         "outputTokens": {
           "type": "integer",
@@ -2111,12 +2123,12 @@
         "cacheReadTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of tokens read from prompt cache"
+          "description": "Number of input tokens read from prompt cache; included in inputTokens"
         },
         "cacheWriteTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Number of tokens written to prompt cache"
+          "description": "Number of input tokens written to prompt cache; included in inputTokens"
         },
         "cacheExpiresAt": {
           "type": "string",
@@ -9143,6 +9155,10 @@
         "conversationScope": {
           "type": "string",
           "description": "Conversation scope in which the concrete phase executed."
+        },
+        "turnId": {
+          "type": "string",
+          "description": "Agent loop turn within the phase that produced a provisional streamed event (`assistant.message_start`, `assistant.message_delta`, `assistant.reasoning_delta`, `assistant.tool_call_delta`), matching the `turnId` of its completed `assistant.message` or `assistant.reasoning`. Each phase runs its own loop, so turn IDs repeat across phases: scope it by `fusionId` and `phaseId`. Absent on other events, which carry their own `turnId`."
         },
         "sourcePhaseId": {
           "type": "string",
@@ -16833,6 +16849,12 @@
           "description": "Zero-based indexes into the shell request's `commandSegments` that a `requireApproval` recommendation identified as needing approval, validated by the runtime against that request. Absent when the recommendation did not attribute approval to specific segments; the whole command then needs approval.",
           "stability": "experimental",
           "x-copilot-sdk-append-last": true
+        },
+        "userFeedbackUpload": {
+          "type": "boolean",
+          "description": "True when the runtime shares a note the user gives with their answer (`userFeedback` in the decision context) with GitHub through the feedback upload, after asking the user's consent, instead of restricted telemetry. Set only for GitHub staff whose account does not allow restricted telemetry. Hosts that collect Assisted Permissions feedback show their feedback field when this is true.",
+          "stability": "experimental",
+          "x-copilot-sdk-append-last": true
         }
       },
       "required": [
@@ -17863,7 +17885,12 @@
         },
         {
           "$ref": "#/definitions/PermissionPromptRequestExtensionPermissionAccess",
-          "description": "Extension permission access prompt"
+          "description": "Legacy durable extension permission access prompt.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/PermissionPromptRequestExtensionLaunch",
+          "description": "Approval to run extension code and access the session before its process starts."
         },
         {
           "$ref": "#/definitions/PermissionPromptRequestExtensionEnvAccess",
@@ -18024,6 +18051,43 @@
       "description": "Extension sensitive environment variable access prompt",
       "title": "PermissionPromptRequestExtensionEnvAccess"
     },
+    "PermissionPromptRequestExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Prompt kind discriminator"
+        },
+        "toolCallId": {
+          "type": "string",
+          "description": "Tool call that initiated the launch, when applicable."
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the extension to launch."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Contribution descriptions retained from historical capability-consent records. Absent for new launch requests."
+        },
+        "assistedApproval": {
+          "$ref": "#/definitions/PermissionAssistedApproval",
+          "description": "Assisted-approval information retained for this request, when present.",
+          "stability": "experimental"
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Approval to run extension code and access the session before its process starts.",
+      "title": "PermissionPromptRequestExtensionLaunch"
+    },
     "PermissionPromptRequestExtensionManagement": {
       "type": "object",
       "properties": {
@@ -18093,8 +18157,9 @@
         "capabilities"
       ],
       "additionalProperties": false,
-      "description": "Extension permission access prompt",
-      "title": "PermissionPromptRequestExtensionPermissionAccess"
+      "description": "Legacy durable extension permission access prompt.",
+      "title": "PermissionPromptRequestExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "PermissionPromptRequestHook": {
       "type": "object",
@@ -18949,7 +19014,12 @@
         },
         {
           "$ref": "#/definitions/PermissionRequestExtensionPermissionAccess",
-          "description": "Extension permission access request"
+          "description": "Legacy durable extension capability-consent request.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/PermissionRequestExtensionLaunch",
+          "description": "Request approval before starting an extension process."
         },
         {
           "$ref": "#/definitions/PermissionRequestExtensionEnvAccess",
@@ -19160,6 +19230,38 @@
       "description": "Extension sensitive environment variable access request",
       "title": "PermissionRequestExtensionEnvAccess"
     },
+    "PermissionRequestExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Permission kind discriminator"
+        },
+        "toolCallId": {
+          "type": "string",
+          "description": "Tool call that initiated the launch, when applicable."
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the extension to launch."
+        },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Contribution descriptions retained from historical capability-consent records. Absent for new launch requests."
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Request approval before starting an extension process.",
+      "title": "PermissionRequestExtensionLaunch"
+    },
     "PermissionRequestExtensionManagement": {
       "type": "object",
       "properties": {
@@ -19219,8 +19321,9 @@
         "capabilities"
       ],
       "additionalProperties": false,
-      "description": "Extension permission access request",
-      "title": "PermissionRequestExtensionPermissionAccess"
+      "description": "Legacy durable extension capability-consent request.",
+      "title": "PermissionRequestExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "PermissionRequestHook": {
       "type": "object",
@@ -21899,6 +22002,11 @@
     "ResumeData": {
       "type": "object",
       "properties": {
+        "maxToolTurns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Default maximum logical model turns per request, when changed on resume."
+        },
         "providerRouting": {
           "description": "Credential-free effective model routing policy restored on cold resume.",
           "x-opaque-json": true
@@ -26195,6 +26303,11 @@
     "StartData": {
       "type": "object",
       "properties": {
+        "maxToolTurns": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Default maximum logical model turns per request."
+        },
         "providerRouting": {
           "description": "Credential-free effective model routing policy restored on cold resume.",
           "x-opaque-json": true
@@ -27019,7 +27132,7 @@
         },
         "resumable": {
           "type": "boolean",
-          "description": "Whether this sub-agent can be resumed. Currently always false."
+          "description": "Whether a later session resume may continue this sub-agent if its session ends before it does."
         },
         "agentType": {
           "type": "string",
@@ -29940,6 +30053,25 @@
       "description": "Session event \"session.tools_updated\". Payload of `session.tools_updated` identifying the model whose resolved tools were updated.",
       "title": "ToolsUpdatedEvent"
     },
+    "ToolTurnBudget": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Maximum logical model turns allowed for this request."
+        },
+        "used": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Logical model turns already admitted for this request."
+        }
+      },
+      "required": [
+        "limit",
+        "used"
+      ]
+    },
     "ToolUpdateData": {
       "type": "object",
       "properties": {
@@ -31011,7 +31143,7 @@
         "inputTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total input tokens consumed"
+          "description": "Total input tokens consumed, including cache-read and cache-write tokens"
         },
         "outputTokens": {
           "type": "integer",
@@ -31021,12 +31153,12 @@
         "cacheReadTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total tokens read from prompt cache"
+          "description": "Total input tokens read from prompt cache; included in inputTokens"
         },
         "cacheWriteTokens": {
           "type": "integer",
           "minimum": 0,
-          "description": "Total tokens written to prompt cache"
+          "description": "Total input tokens written to prompt cache; included in inputTokens"
         },
         "reasoningTokens": {
           "type": "integer",
@@ -31629,7 +31761,12 @@
         },
         {
           "$ref": "#/definitions/UserToolSessionApprovalExtensionPermissionAccess",
-          "description": "Session-scoped tool-approval rule for an extension's permission-gated capability access, keyed by extension name."
+          "description": "Legacy durable extension approval.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/UserToolSessionApprovalExtensionLaunch",
+          "description": "Reusable launch approval for one source-qualified extension identity."
         },
         {
           "$ref": "#/definitions/UserToolSessionApprovalExtensionEnvAccess",
@@ -31714,6 +31851,27 @@
       "description": "Session-scoped tool-approval rule for an extension's access to sensitive environment variables, keyed by extension name and the exact set of variable names.",
       "title": "UserToolSessionApprovalExtensionEnvAccess"
     },
+    "UserToolSessionApprovalExtensionLaunch": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "extension-launch",
+          "description": "Extension launch approval kind"
+        },
+        "extensionName": {
+          "type": "string",
+          "description": "Source-qualified identity of the approved extension."
+        }
+      },
+      "required": [
+        "kind",
+        "extensionName"
+      ],
+      "additionalProperties": false,
+      "description": "Reusable launch approval for one source-qualified extension identity.",
+      "title": "UserToolSessionApprovalExtensionLaunch"
+    },
     "UserToolSessionApprovalExtensionManagement": {
       "type": "object",
       "properties": {
@@ -31752,8 +31910,9 @@
         "extensionName"
       ],
       "additionalProperties": false,
-      "description": "Session-scoped tool-approval rule for an extension's permission-gated capability access, keyed by extension name.",
-      "title": "UserToolSessionApprovalExtensionPermissionAccess"
+      "description": "Legacy durable extension approval.",
+      "title": "UserToolSessionApprovalExtensionPermissionAccess",
+      "visibility": "internal"
     },
     "UserToolSessionApprovalMcp": {
       "type": "object",

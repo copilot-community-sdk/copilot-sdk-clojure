@@ -19,6 +19,13 @@ wait and releases it on interruption. Neither implicitly aborts a session
 or retries a submitted prompt. For live progress, expose session observation
 as such, not as a per-prompt stream. See the [turn contracts](../reference/API.md#operations).
 
+Normally a turn also waits for its session's observer to receive the
+completion event. Do not make a still-active observer wait for pending
+delivery on its own client: every observer worker could be waiting for a
+turn on a different session. The boundary is the client, not the session
+ID or the number of free workers at submission. This exception ends when
+the callback returns. It changes neither turn correlation nor event order.
+
 Publish the primitives under `copilot.sdk` and conveniences under
 `copilot.sdk.helpers`. Move the public specs, instrumentation and tool-set
 namespaces under the same root. Private implementation namespaces do not
