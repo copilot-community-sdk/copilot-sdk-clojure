@@ -226,6 +226,7 @@
                                       "session.sendAndWait" (when-not (= "hold" (:prompt params))
                                                               {:messageId (:prompt params) :aborted false})
                                       "session.getMessages" {:events []}
+                                      "session.tools.set" {}
                                       {:success true})]
                          (swap! frames conj frame)
                          (when (and id result)
@@ -425,18 +426,24 @@
   (with-traced-peer
     (fn [c session _ frames]
       (with-open [other (sdk/open-session!! c {:session-id "other"})]
-        (let [nested (promise)
+        (let [queued (promise) nested (promise)
               trace (fn []
+                      (deref queued 3000 nil)
                       (let [history (sdk/await!! (sdk/history other))
-                            read-own (fn [] (try (sdk/await!! (sdk/history session)) (catch Exception e (:type (ex-data e)))))]
-                        (deliver nested [history (read-own) (deref (future (read-own)) 3000 ::timeout)])
+                            read-own (fn [] (try (sdk/await!! (sdk/history session)) (catch Exception e (:type (ex-data e)))))
+                            replace-own (outcome (sdk/set-tools! session []))]
+                        (deliver nested [history (read-own) (deref (future (read-own)) 3000 ::timeout)
+                                         (-> replace-own :error ex-data :type)])
                         {:traceparent "outer"}))
-              sent (binding [*parent* trace] (sdk/send! session "hello"))]
-          (is (= (deref nested 3000 ::timeout) [[] :trace-provider-reentry :trace-provider-reentry]))
+              sent (binding [*parent* trace] (sdk/send! session "hello"))
+              replacement (sdk/set-tools! session [])]
+          (deliver queued true)
+          (is (= (deref nested 3000 ::timeout) [[] :trace-provider-reentry :trace-provider-reentry :trace-provider-reentry]))
           (is (= (outcome sent) {:ok "hello"}))
+          (is (= (outcome replacement) {:ok nil}))
           (is (= (mapv (juxt :method #(get-in % [:params :sessionId]) #(get-in % [:params :traceparent]))
-                       (filter #(contains? #{"session.send" "session.getMessages"} (:method %)) @frames))
-                 [["session.getMessages" "other" nil] ["session.send" "traced" "outer"]])))))))
+                       (filter #(contains? #{"session.send" "session.getMessages" "session.tools.set"} (:method %)) @frames))
+                 [["session.getMessages" "other" nil] ["session.send" "traced" "outer"] ["session.tools.set" "traced" nil]])))))))
 
 (deftest trace-lookups-start-at-admission-and-do-not-restart-at-the-head
   (with-traced-peer

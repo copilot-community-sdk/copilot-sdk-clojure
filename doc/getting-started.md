@@ -73,6 +73,7 @@ timeout does not retry or abort a submitted prompt.
 | Print text as it arrives | Set `:events {:streaming? true :on-event f}`. The [event callback](reference/API.md#events-and-history) receives text deltas; `query!!` still returns the final text. Try `query-streaming`. |
 | Do other work before the answer | [Start a turn](reference/API.md#operations) with `start-turn!` **instead of** `query!!`. Its channel delivers that prompt's result. A [subscription](reference/API.md#events-and-history) observes all session events, not just that turn. Try `query-async`. |
 | Let the model call your code | Add a [tool definition, allowlist and permission handler](reference/API.md#tool-and-permission-callbacks) to `:session`. An allowlist does not approve a call. Try `permission-policy`. |
+| Change the tools on an open session | **Experimental:** [`set-tools!`](reference/API.md#tool-and-permission-callbacks) replaces this client's definitions. Pass `[]` to remove them without changing permissions. |
 | Connect tools or change the assistant's instructions | Configure [Model Context Protocol (MCP) servers and custom agents](reference/API.md#mcp-servers-and-custom-agents), or set [`:system-message` in the session options](reference/API.md#session-options). |
 | Trace requests | See [host telemetry, content capture and trace context](reference/API.md#host-telemetry-and-plugins). |
 

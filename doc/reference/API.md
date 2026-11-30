@@ -327,6 +327,7 @@ the middle column. Querying state does not wait for that state to change.
 | `(abort! session)` | The runtime acknowledges the session abort, not when all listeners finish. | `nil`. This affects active session work, not just the local wait. |
 | `(history session)` or `(history session view)` | The runtime returns its current history, not when an ongoing turn finishes. | Vector of events. Select `:idiom` (default) or `:raw`. |
 | `(set-model! session model)` or `(set-model! session model tuning)` | The runtime processes the model switch. | `nil`. `model` is a string. Omit tuning to change only the selection. |
+| `(set-tools! session definitions)` **Experimental** | The runtime accepts this client's complete replacement set. | `nil`. See [tool and permission callbacks](#tool-and-permission-callbacks). |
 | `(log! session message)` or `(log! session message options)` | The runtime acknowledges the timeline entry, not when subscribers read it. | `nil`. Optional `:level` is `:info`, `:warning`, or `:error`; `:ephemeral? true` omits the entry from saved history. |
 | `(elicit! session form)` | The UI host answers, not when the form appears. | `:action` (`:accept`, `:decline`, `:cancel`), optional `:content` and optional `:_meta`. Preserves host JSON keys. Requires the advertised UI capability; does not read stdin. |
 
@@ -461,8 +462,9 @@ for an interrupted application stream to finish closing.
 Closing discovery discards the model cache and
 releases the SDK's references to both application providers.
 
-Later sends, aborts, history reads, timeline entries, UI requests, and model
-changes on the same session cannot overtake a send waiting for trace headers.
+Later sends, aborts, history reads, timeline entries, UI requests, model
+changes, and experimental tool replacements on the same session cannot
+overtake a send waiting for trace headers.
 If that send's trace provider tries to queue one of these operations on the
 same session, it receives `:trace-provider-reentry` instead of waiting for
 its own headers. This also applies to `future` calls that carry the provider's
@@ -718,6 +720,34 @@ Tool execution and permission decisions run in the application. In a shared
 service, each tool handler must check that the authenticated caller may perform
 the requested operation. A model credential does not replace that check. Do
 not attribute an automated decision to a person.
+
+**Experimental: replace tools on an open session.** Pass the same definitions
+vector you would pass on create or resume. An empty vector removes this
+client's tools. Neither call changes the allowlist, grants permission, or
+removes built-in, MCP, plugin, or other clients' tools.
+
+```clojure
+(require '[copilot.sdk :as copilot])
+
+(let [definitions (get-in (lookup-options {"A" "ready"}) [:tools :definitions])]
+  (copilot/await!! (copilot/set-tools! session definitions)))
+;; => nil
+(copilot/await!! (copilot/set-tools! session []))
+;; => nil
+```
+
+Replacements run one at a time in submission order. A rejection leaves the
+previous handlers active. Tool calls received before acceptance finish with
+their original handlers. The model sees the new tools on its next request;
+an earlier request can still call a removed tool and get a tool error. Replace
+while idle to avoid that error.
+
+Each session accepts up to 64 outstanding replacements. Further calls fail
+with `:tool-update-capacity`. There is no SDK deadline: without a reply, later
+replacements wait, but other operations can proceed. A later send's trace
+provider can wait for an earlier replacement without preventing it from being
+sent. Abandoning a result does not undo the change. Closing the session ends
+outstanding replacements.
 
 On a tool definition, `:only-overrides-built-in-tool? true` replaces the
 same-named built-in only if it exists for the session and executing model,

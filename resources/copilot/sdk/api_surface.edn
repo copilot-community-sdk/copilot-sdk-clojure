@@ -359,6 +359,21 @@
     :copilot.sdk.instrument/result-channel
     :fn
     nil)},
+  copilot.sdk/set-tools!
+  {:kind :fn,
+   :arglists ([session definitions]),
+   :fdef
+   (clojure.spec.alpha/fspec
+    :args
+    (clojure.spec.alpha/cat
+     :session
+     :copilot.sdk.instrument/session
+     :definitions
+     clojure.core/any?)
+    :ret
+    :copilot.sdk.instrument/result-channel
+    :fn
+    nil)},
   copilot.sdk/start-turn!
   {:kind :fn,
    :arglists ([session message]),

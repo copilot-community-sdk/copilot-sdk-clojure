@@ -140,6 +140,12 @@
 (defn- tool [path value]
   (merge {"hasHandler" false} (tool-fields path value)))
 
+(def ^:private tool-definitions (declarations tool))
+
+(defn set-tools-params [session-id definitions]
+  {"sessionId" session-id
+   "tools" (mapv #(merge {"description" ""} %) (tool-definitions [:tools :definitions] definitions))})
+
 (def ^:private command-fields
   (object {:name ["name" identifier] :description ["description" text] :handler [nil callback]}
           [:name :handler]))
@@ -274,7 +280,7 @@
                      :default-provider ["defaultProvider" (nullable identifier)]
                      :allow-multiple-tool-calls? ["allowMultipleToolCalls" bool]
                      :capabilities ["capabilities" model-capabilities])
-   :tools {:definitions ["definitions" (declarations tool)]
+   :tools {:definitions ["definitions" tool-definitions]
            :available-tools ["availableTools" tool-filters] :excluded-tools ["excludedTools" tool-filters]
            :search ["search" (object {:enabled? ["enabled" bool] :defer-threshold ["deferThreshold" nonnegative]})]
            :large-output ["largeOutput" (object {:enabled? ["enabled" bool] :max-size-bytes ["maxSizeBytes" nonnegative]

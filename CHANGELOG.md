@@ -3,6 +3,10 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+### Added (v2.0.4 sync)
+- Experimental `copilot.sdk/set-tools!` replaces the tools a client supplies
+  to an open session without changing its allowlist or permission settings.
+
 ### Changed (v2.0.4 sync)
 - Use the [Microsoft Copilot SDK 2.0.4 runtime classifier](https://repo.maven.apache.org/maven2/com/microsoft/copilot-sdk-runtime/2.0.4/)
   with this checkout. The [released SDK](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.4)

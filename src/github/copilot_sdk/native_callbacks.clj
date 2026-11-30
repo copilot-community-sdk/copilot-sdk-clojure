@@ -316,6 +316,18 @@
         (handler input invocation)))
     handler))
 
+(defn tool-handlers [definitions]
+  (into {} (map (juxt :name tool-handler)) definitions))
+
+(defn capture-tool [{:keys [sessions]} {:keys [id token]} tool-name]
+  (let [reg (get @sessions id)]
+    (if (identical? token (:token reg)) (select-keys (:tools reg) [tool-name]) {})))
+
+(defn replace-tools! [{:keys [sessions] :as owner} registration tools]
+  (locking sessions
+    (require-decision! owner registration)
+    (swap! sessions assoc-in [(:id registration) :tools] tools)))
+
 (defn- observer-lane [handler]
   (when handler {:handler handler :queue (ArrayBlockingQueue. 64) :replay (volatile! nil)
                  :work (volatile! nil) :pending (atom #{}) :terminal (atom nil)}))
@@ -408,7 +420,7 @@
   Keep the returned token, not just the session ID."
   [{:keys [sessions conn client-open? waiting]} id opts & [retired? on-failure held-events await-storage?]]
   (let [definitions (get-in opts [:tools :definitions])
-        tools (into {} (map (juxt :name tool-handler)) definitions)
+        tools (tool-handlers definitions)
         registration {:id id :token (or retired? (volatile! false)) :closed (a/chan) :admission-closed (a/chan)
                       :failure (atom nil)
                       :failure-claimed? (volatile! false)
@@ -1024,12 +1036,12 @@
   "Return [observer-receipt] for an admitted live event, or nil if its owner
   stopped publication. A nil receipt means there is no observer. Otherwise
   it settles after the handler returns, or on overflow, failure or teardown."
-  [{:keys [sessions client-open?] :as owner} registration event]
+  [{:keys [sessions client-open?] :as owner} registration event & [received-tools]]
   (when-let [[send-busy! receipt]
              (locking sessions
                (when (client-open?)
                  (when-let [reg (get @sessions (publication-key sessions registration))]
-                   [(dispatch-observed! owner reg event false)
+                   [(dispatch-observed! owner (cond-> reg received-tools (assoc :tools received-tools)) event false)
                     (when-let [lane (:observer reg)] (observe! owner reg lane event))])))]
     (when send-busy! (send-busy!))
     [receipt]))

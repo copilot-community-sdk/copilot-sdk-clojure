@@ -217,6 +217,14 @@
   ([session model] (client/set-model! session model {}))
   ([session model tuning] (client/set-model! session model tuning)))
 
+(defn set-tools!
+  "Experimental. Replace the tools this client supplies to an open session.
+  Pass the same definitions vector as at open or resume; [] removes them.
+  Does not change the allowlist or grant permission. Replacements run in
+  order. The result channel delivers {:ok nil} on acceptance or {:error cause}."
+  [session definitions]
+  (client/set-tools! session definitions))
+
 (defn subscribe
   "Observe events from the whole session, including other turns. Use a turn's
   own result for its final reply. Close the subscription when done; this

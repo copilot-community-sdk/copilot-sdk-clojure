@@ -198,9 +198,13 @@
         s (get @sessions session-id)]
     (cond
       (and (session? s) (not @(:token (.-registration ^Session s))))
-      (let [receipt (callbacks/track-decision! (.-registration ^Session s) event)]
+      (let [reg (.-registration ^Session s)
+            receipt (callbacks/track-decision! reg event)]
         (.incrementAndGet (.-publications ^Session s))
         (cond-> (assoc msg ::session s ::turn-cursor (turn/admission-cursor (.-turns ^Session s)))
+          ;; The router can publish this call after the reader accepts a later replacement.
+          (= "external_tool.requested" (:type event))
+          (assoc ::tools (callbacks/capture-tool (.-callbacks (.-client ^Session s)) reg (get-in event [:data :tool-name])))
           receipt (assoc ::decision-receipt receipt)))
 
       (and (string? session-id)
@@ -252,7 +256,7 @@
 
 (defn- route! [^Client client]
   (a/go-loop []
-    (if-let [{:keys [method params] captured ::session held ::events cursor ::turn-cursor receipt ::decision-receipt}
+    (if-let [{:keys [method params] captured ::session held ::events cursor ::turn-cursor receipt ::decision-receipt tools ::tools}
              (a/<! (rpc/notifications (.-connection client)))]
       (do
         (case method
@@ -281,7 +285,7 @@
                         (callbacks/publish-held! (.-callbacks client) (.-registration s) held))
                     (let [event (turn/normalize-event (:event params))]
                       (update-capabilities! s event)
-                      (when-let [[delivery] (callbacks/publish! (.-callbacks client) (.-registration s) event)]
+                      (when-let [[delivery] (callbacks/publish! (.-callbacks client) (.-registration s) event tools)]
                         (turn/publish! (.-turns s) event delivery cursor))))))
               (catch Exception e
                 (callbacks/fail! (.-callbacks client) (.-registration s) e))
@@ -872,6 +876,7 @@
                                          (turn/close! turns cause))
                                        events (some? (get-in config [:state :create-session-fs-provider])))
               s (Session. client id turns reg (atom {:status :opening :reverse-token token :done done
+                                                     :tool-updates (java.util.ArrayDeque.)
                                                      :config-directory (:config-directory config)})
                           (AtomicInteger.) (CompletableFuture.))]
           (swap! (.-sessions client) assoc id s)
@@ -1245,17 +1250,27 @@
                    (a/close! retired)
                    (when-let [cancel (:cancel! @raw)] (cancel)))})))
 
-(defn- submit [^Session s method params timeout-ms opts trace?]
+(defn- submit [^Session s method params timeout-ms opts trace? & [previous-tool-update]]
   (let [c (.-client s)
         owner (.-discovery c)
-        enqueue (fn [headers]
-                  (let [conn (live-connection s)
-                        opts (session-admission c s opts)
-                        params (if (seq headers) (merge headers params) params)]
-                    (if timeout-ms
-                      {:reply (rpc/send-request-with-timeout conn method params timeout-ms opts)}
-                      (let [ch (rpc/send-request conn method params opts)]
-                        {:reply ch :cancel! #(rpc/cancel-request! conn ch)}))))]
+        send (fn [headers]
+               (let [conn (live-connection s)
+                     opts (session-admission c s opts)
+                     params (if (seq headers) (merge headers params) params)]
+                 (if timeout-ms
+                   {:reply (rpc/send-request-with-timeout conn method params timeout-ms opts)}
+                   (let [ch (rpc/send-request conn method params opts)]
+                     {:reply ch :cancel! #(rpc/cancel-request! conn ch)}))))
+        ;; Take the trace reservation now. Do not hold it while waiting for another replacement.
+        enqueue (if-not previous-tool-update
+                  send
+                  (fn [headers]
+                    (if (ap/closed? previous-tool-update)
+                      (send headers)
+                      {:reply (a/go
+                                (a/<! previous-tool-update)
+                                (try (a/<! (:reply (locking c (check-reservation! s) (send headers))))
+                                     (catch Exception e e)))})))]
     (locking c
       ;; Turns and forms already entered this generation before building their wire parameters.
       (when (:request-owner opts) (check-reservation! s))
@@ -1564,6 +1579,39 @@
   (let [method "session.model.switchTo"]
     (operation method #(session-request s method (options/model-switch-params (.-id s) model tuning)
                                         60000 {}) (constantly nil))))
+
+(defn- ordered-tool-request [^Session s method params opts]
+  (let [c (.-client s)]
+    (locking c
+      (live-connection s)
+      (let [^java.util.ArrayDeque queue (:tool-updates @(.-lifecycle s))]
+        (when (>= (.size queue) 64)
+          (throw (ex-info "Too many pending tool replacements" {:type :tool-update-capacity :limit 64})))
+        (let [previous (.peekLast queue)
+              reply (:reply (submit s method params nil opts false previous))
+              done (a/chan)]
+          (.addLast queue done)
+          (a/go
+            ;; Even a local refusal must release its successors in order.
+            (when previous (a/<! previous))
+            (try (a/<! reply)
+                 (finally
+                   (locking c (.removeFirst queue))
+                   (a/close! done)))))))))
+
+(defn set-tools! [^Session s definitions]
+  (let [method "session.tools.set" failure (volatile! nil)]
+    (operation
+     method
+     (fn []
+       (let [reg (.-registration s)
+             params (options/set-tools-params (.-id s) definitions)
+             tools (callbacks/tool-handlers definitions)
+             accept! (fn [_]
+                       (try (callbacks/replace-tools! (.-callbacks (.-client s)) reg tools)
+                            (catch Exception e (vreset! failure e))))]
+         (ordered-tool-request s method params {:request-owner (:token reg) :on-response-inline accept!})))
+     (fn [_] (when-let [cause @failure] (throw cause))))))
 
 (defn subscribe [^Session s]
   (live-connection s)

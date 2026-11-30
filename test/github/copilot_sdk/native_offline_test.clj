@@ -61,6 +61,20 @@
                   :parameters {:type "object" :properties {:ticketCode {:type "string"}} :required ["ticketCode"]}
                   :handler handler}]})
 
+(defn- replace-tool-turns! [base-url prompt]
+  (let [[_ ticket result] (first tickets)
+        [lookup] (:definitions (fixture-tools (fn [args _] (when (= (:ticketCode args) ticket) result))))
+        opts (assoc (session-options base-url)
+                    :tools {:available-tools ["custom:initial" (str "custom:" tool-name)]
+                            :definitions [(assoc lookup :name "initial")]})]
+    (h/with-conversation [s {:client (client-options) :session opts}]
+      (let [ask #(h/query!! s prompt)
+            before (ask)
+            _ (sdk/await!! (sdk/set-tools! s [(assoc lookup :skip-permission? true) {:name "not_allowed"}]))
+            replaced (ask)]
+        (sdk/await!! (sdk/set-tools! s []))
+        [before replaced (ask)]))))
+
 (defn- tool-turn! [base-url prompt]
   (let [calls (atom [])
         permissions (atom [])
@@ -171,6 +185,7 @@
                                   "text" (run-turn! base-url prompt {})
                                   "budget" (budgeted-turns! base-url prompt)
                                   "tool" (tool-turn! base-url prompt)
+                                  "replace-tools" (replace-tool-turns! base-url prompt)
                                   "manual-resume" (manual-resume-turn! base-url prompt)
                                   "continue-permission" (continue-permission! base-url prompt))))
      (finally (shutdown-agents)))))
@@ -235,6 +250,18 @@
                                                 :worker "copilot-native-request"})
                              tickets))))
     (is (= event {:type :copilot/assistant.message :content "Lookup confirmed."}))))
+
+(deftest ^:native native-offline-live-tool-replacement
+  (let [{:keys [event requests]}
+        (fixture/exercise-turn! ["-m" "github.copilot-sdk.native-offline-test" "replace-tools"]
+                                (fn [history]
+                                  (case (count history)
+                                    1 [[{:role "assistant" :content "Initial."}] "stop"]
+                                    4 [[{:role "assistant" :content "Removed."}] "stop"]
+                                    (tool-model (take 1 tickets) (subvec history 1)))))]
+    (is (= event ["Initial." "Lookup confirmed." "Removed."]))
+    (is (= (mapv (fn [request] (mapv #(get-in % [:function :name]) (:tools request))) requests)
+           [["initial"] [tool-name] [tool-name] []]))))
 
 (deftest ^:native native-offline-handlerless-resume-permission
   (let [{:keys [event]} (fixture/exercise-turn!

@@ -1152,6 +1152,127 @@
                       (is (= (bounded new) {:success true}))))))
               (finally (deliver resume true)))))))))
 
+(defn- request-tool! [send! id & [tool-name]]
+  (send! {:method "session.event"
+          :params {:sessionId "s" :event {:type "external_tool.requested"
+                                          :data {:requestId id :toolCallId id :toolName (or tool-name "apply_patch")
+                                                 :arguments {:input id}}}}}))
+
+(deftest live-tool-replacements-take-effect-in-frame-order
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [started (promise) running (a/promise-chan)
+            original {:name "apply_patch" :handler (fn [{:keys [input]} _]
+                                                     (if (= input "running") (do (deliver started true) running)
+                                                         (str "old:" input)))}
+            updated {:name "apply_patch" :only-overrides-built-in-tool? true :parameters {:type "string"}
+                     :handler (fn [input _] (str "new:" input))}
+            opening (try-open c {:session-id "s" :tools {:definitions [original]}})
+            _ (reply! (next!) {:sessionId "s"}) s (bounded opening)]
+        (doseq [invalid [nil [original original]]]
+          (is (= (-> (bounded (future (a/<!! (sdk/set-tools! s invalid)))) :error ex-data :path) [:tools :definitions])))
+        (request-tool! send! "running")
+        (bounded started)
+        (let [change (sdk/set-tools! s [updated {:name "manual"}])
+              frame (next!)
+              rejected (sdk/set-tools! s [original])
+              remove-all (sdk/set-tools! s [])
+              unrelated (sdk/log! s "still usable")]
+          (is (= [(:method frame) (:params frame)]
+                 ["session.tools.set" {:sessionId "s" :tools [{:name "apply_patch" :description "" :hasHandler true
+                                                               :onlyOverridesBuiltInTool true :parameters {:type "string"}}
+                                                              {:name "manual" :description "" :hasHandler false}]}]))
+          (a/close! change)
+          (let [log (next!)] (is (= (:method log) "session.log")) (reply! log {}))
+          (is (nil? (bounded (future (sdk/await!! unrelated)))))
+          ;; Hold publication behind a lifecycle event. The reader still sees
+          ;; each tool request on its own side of the replacement receipt.
+          (locking (.-lifecycle c)
+            (send! {:method "session.lifecycle" :params {:sessionId "barrier" :type "created"}})
+            (request-tool! send! "before")
+            (reply! frame {})
+            (request-tool! send! "after")
+            (request-tool! send! "pending" "manual")
+            (let [bad (next!)]
+              (is (= (count (get-in bad [:params :tools])) 1))
+              (send! {:id (:id bad) :error {:code -32602 :message "Rejected tool"}}))
+            (request-tool! send! "after-rejection")
+            (let [clear (next!)]
+              (is (= (:params clear) {:sessionId "s" :tools []}))
+              (reply! clear {}))
+            (request-tool! send! "removed")
+            (is (= (-> (bounded (future (a/<!! rejected))) :error ex-data :error :code) -32602))
+            (is (= (bounded (future (a/<!! remove-all))) {:ok nil})))
+          (a/>!! running "original result")
+          (let [results (into {} (repeatedly 4 #(let [{:keys [params] :as reply} (next!)]
+                                                  (is (= (:method reply) "session.tools.handlePendingToolCall"))
+                                                  (reply! reply {:success true})
+                                                  [(:requestId params) (:result params)])))]
+            (is (= results {"running" "original result" "before" "old:before"
+                            "after" "new:after" "after-rejection" "new:after-rejection"})))
+          (doseq [id ["pending" "removed"]]
+            (let [manual (future (sdk/respond!! s :tool {:request-id id :result "manual"}))
+                  reply (next!)]
+              (is (= (:params reply) {:sessionId "s" :requestId id :result "manual"}))
+              (reply! reply {:success true})
+              (is (= (bounded manual) {:success true})))))))))
+
+(deftest live-tool-replacements-are-bounded-and-owned-by-the-open-handle
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [opening (try-open c {:session-id "s"}) _ (reply! (next!) {:sessionId "s"}) s (bounded opening)
+            pending (mapv (fn [_] (sdk/set-tools! s [])) (range 64)) first-frame (next!)
+            overflow (bounded (future (a/<!! (sdk/set-tools! s []))))
+            closing (future (sdk/close!! s)) detach (next!)]
+        (is (= (-> overflow :error ex-data :type) :tool-update-capacity))
+        (is (= (:method detach) "session.detach"))
+        (reply! detach {:success true})
+        (bounded closing)
+        (is (= (bounded (future (mapv #(-> (a/<!! %) :error ex-data :type) pending))) (vec (repeat 64 :session-closed))))
+        (let [resuming (future (sdk/resume-session!! c "s" {:tools {:definitions [{:name "apply_patch"
+                                                                                   :handler (constantly "resumed")}]}}))
+              resume (next!)]
+          (reply! resume {:sessionId "s"})
+          (bounded resuming)
+          (reply! first-frame {})
+          (request-tool! send! "fresh")
+          (let [reply (next!)]
+            (is (= (:params reply) {:sessionId "s" :requestId "fresh" :result "resumed"}))
+            (reply! reply {:success true})))))))
+
+(deftest a-traced-send-can-await-an-earlier-tool-replacement
+  (doseq [successor? [false true]]
+    (let [earlier (atom nil) tracing (promise)
+          trace (fn [] (when-let [change @earlier]
+                         (deliver tracing true)
+                         (sdk/await!! change)
+                         {:traceparent "after-replacement"}))]
+      (with-runtime {:observability {:on-get-trace-context trace}}
+        (fn [c _ next! reply!]
+          (let [opening (try-open c {:session-id "s"}) _ (reply! (next!) {:sessionId "s"}) s (bounded opening)
+                pending (when successor? (sdk/set-tools! s []))
+                first-frame (when pending (next!))
+                [log sent] (locking c
+                             ;; Both API calls return before a worker can take the client lock.
+                             (reset! earlier (sdk/set-tools! s [{:name "next"}]))
+                             [(when pending (sdk/log! s "independent"))
+                              (sdk/send! s "use the replacement")])]
+            (bounded tracing)
+            (when pending
+              (let [frame (next!)]
+                (is (= (:method frame) "session.log"))
+                (reply! frame {})
+                (is (= (bounded (future (a/<!! log))) {:ok nil})))
+              (reply! first-frame {})
+              (is (= (bounded (future (a/<!! pending))) {:ok nil})))
+            (let [frame (next!)]
+              (is (= [(:method frame) (get-in frame [:params :tools 0 :name])] ["session.tools.set" "next"]))
+              (reply! frame {}))
+            (let [frame (next!)]
+              (is (= [(:method frame) (get-in frame [:params :traceparent])] ["session.send" "after-replacement"]))
+              (reply! frame {:messageId "sent"}))
+            (is (= (bounded (future (a/<!! sent))) {:ok "sent"}))))))))
+
 (deftest a-running-tool-submits-its-first-result-only-if-still-live
   (doseq [checkpoint? [false true]]
     (with-runtime {}
