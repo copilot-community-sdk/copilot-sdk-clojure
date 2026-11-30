@@ -276,6 +276,9 @@ All notable changes to this project will be documented in this file. This change
   ten-second wait as other shutdown detaches, rather than restarting it.
   When a delete times out, a concurrent client close cannot return before
   retiring the open handle's subscriptions.
+- Graceful client close limits its outstanding session detaches. Closing many
+  sessions no longer fills the outgoing queue with detach requests and prevents
+  `runtime.shutdown` from being sent.
 - Graceful shutdown now waits for a cloud create already sent even before
   it receives a session ID. It reports a failed cleanup or timeout instead
   of silently dropping the acknowledgment. Cleanup after a failed cloud open

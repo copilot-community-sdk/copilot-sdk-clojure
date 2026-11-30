@@ -52,12 +52,16 @@ A graceful caller that joins an active force close also receives an error:
 the runtime did not acknowledge graceful shutdown. Either close is a no-op
 after successful release. Both callers receive an error if native release fails.
 
-Graceful client close gives its session detaches one shared ten-second wait.
-If a delete's inventory check fails before it sends the delete, close detaches
-that live session without waiting for the other sessions to reply. A delete
-that was already sent does not trigger another request. Close waits for the
-delete result even if `session.deleted` has already made the ID available
-again. The shared wait is not a deadline for later shutdown or native cleanup.
+Graceful client close sends a limited number of session detaches at a time.
+Each reply makes room for another detach. All detaches and pending session
+transitions share one ten-second deadline. If it expires, close reports an
+error without sending the remaining detaches.
+
+If a delete's inventory check fails before it sends the delete, that live
+session becomes eligible for detach. If the delete was already sent, close
+waits for its result without submitting a detach, even if `session.deleted`
+has made the ID available again. The ten-second deadline does not apply to
+the later runtime shutdown or native cleanup.
 
 Do not shut down a client synchronously from a worker it owns. The SDK
 rejects `close!!` and `force-close!!` before changing client state. The

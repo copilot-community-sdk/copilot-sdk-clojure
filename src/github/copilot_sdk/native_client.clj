@@ -19,7 +19,7 @@
             [github.copilot-sdk.util :as util])
   (:import [java.lang AutoCloseable]
            [java.time Instant]
-           [java.util UUID]
+           [java.util ArrayDeque UUID]
            [java.util.concurrent CompletableFuture TimeUnit]
            [java.util.concurrent.atomic AtomicInteger]))
 
@@ -542,34 +542,44 @@
     (when (pos? (.get (.-publications s)))
       (.join (.orTimeout (.-published s) 10 TimeUnit/SECONDS)))))
 
+(def ^:private shutdown-detach-limit 16)
+
 (defn- detach-for-shutdown! [^Client c entries forced]
   (let [conn (.-connection c)
         deadline (a/timeout 10000)
+        ready (ArrayDeque.)
         pending (volatile! {})
         errors (volatile! [])
-        detach (fn [id entry]
+        detach (fn [[id _ entry :as work]]
                  (let [check! #(cond (ap/closed? forced) (throw (ex-info "Force close interrupted graceful shutdown"
                                                                          {:type :graceful-close-interrupted}))
                                      (ap/closed? deadline) (throw (ex-info "Session detach deadline expired" {:session-id id})))
                        reply (rpc/send-request conn "session.detach" {:session-id id}
                                                (assoc (release-opts c (:reverse-token entry)) :check-admission! check!))]
-                   (vswap! pending assoc reply [id :detach entry])))]
-    ;; Only this closing thread admits detaches. A failed delete lookup becomes
-    ;; eligible as soon as its own transition settles, not when a prior ACK arrives.
+                   (vswap! pending assoc reply work)))]
+    ;; Joined transitions are already in progress. Only detaches submitted by
+    ;; this closing thread use a slot in the outgoing request window.
     (try
       (doseq [[id _ {:keys [status done] :as entry}] entries]
         (cond
-          (= status :open) (detach id entry)
+          (= status :open) (.add ready [id :detach entry])
           done (vswap! pending assoc done [id status entry])
           (satisfies? ap/ReadPort entry) (vswap! pending assoc entry [id nil nil])))
-      (loop []
-        (when (seq @pending)
+      (loop [slots shutdown-detach-limit]
+        (cond
+          (and (pos? slots) (.peek ready) (not (ap/closed? forced)) (not (ap/closed? deadline)))
+          ;; Keep the entry for end-hook cleanup if admission throws.
+          (do (detach (.peek ready))
+              (.remove ready)
+              (recur (dec slots)))
+
+          (or (.peek ready) (seq @pending))
           (let [[outcome port] (a/alts!! (into (vec (keys @pending)) [deadline forced]) :priority true)]
             (cond
               (= port forced)
               (throw (ex-info "Force close interrupted graceful shutdown" {:type :graceful-close-interrupted}))
               (= port deadline)
-              (if-let [[id] (some #(when (= :detach (second %)) %) (vals @pending))]
+              (if-let [[id] (or (some #(when (= :detach (second %)) %) (vals @pending)) (.peek ready))]
                 (throw (ex-info "Session detach deadline expired" {:session-id id}))
                 (throw (ex-info "Timed out waiting for lifecycle transition" {:type :lifecycle-timeout})))
               :else
@@ -580,16 +590,16 @@
                     (check-release! "session.detach" id outcome)
                     (do (check-transition! outcome)
                         (when (and (= kind :deleting) (:delete-not-submitted? outcome))
-                          (detach id entry))))
+                          (.add ready [id :detach entry]))))
                   (catch Exception e (vswap! errors conj e)))
-                (recur))))))
+                (recur (cond-> slots (= kind :detach) inc)))))))
       (catch InterruptedException e
         (.interrupt (Thread/currentThread))
         (vswap! errors conj e))
       (catch Exception e (vswap! errors conj e))
       (finally
-        (doseq [[ch [_ kind entry]] @pending]
-          (when (= kind :detach) (rpc/cancel-request! conn ch))
+        (doseq [[ch [_ kind]] @pending :when (= kind :detach)] (rpc/cancel-request! conn ch))
+        (doseq [[_ _ entry] (concat (vals @pending) ready)]
           (reverse/retire-end-hook! (.-reverseOwner c) (:reverse-token entry)))))
     (when-let [failure (combined-failure @errors)] (throw failure))))
 

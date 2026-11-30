@@ -3305,6 +3305,70 @@
           #(swap! released conj :self)))
       #(swap! released conj :other))))
 
+(deftest graceful-close-refills-its-bounded-detach-window
+  (with-runtime {}
+    (fn [c _ next! reply!]
+      (let [ids #{"one" "two" "three"}
+            waiting (promise)
+            alts!! a/alts!!]
+        (doseq [id ids]
+          (let [opening (try-open c {:session-id id})]
+            (reply! (next!) {:sessionId id})
+            (bounded opening)))
+        (with-redefs-fn
+          {#'client/shutdown-detach-limit 2
+           #'a/alts!! (fn [ports & opts]
+                        (when (some #{(:forced @(.-closeHost c))} ports) (deliver waiting true))
+                        (apply alts!! ports opts))}
+          (fn []
+            (let [closing (future (try (sdk/close!! c) (catch Exception e e)))
+                  _ (bounded waiting)
+                  pending (get-in @(:state-atom (.-connection c)) [:connection :pending-requests])
+                  first-request (next!) second-request (next!)]
+              (is (= (frequencies (map :method (vals pending))) {"session.detach" 2}))
+              ;; Leave the first request unanswered. Even a refusal frees the second slot.
+              (reply! second-request {:success false :error "busy"})
+              (let [third-request (next!)
+                    requests [first-request second-request third-request]]
+                (is (= (mapv :method requests) (repeat 3 "session.detach")))
+                (is (= (set (map #(get-in % [:params :sessionId]) requests)) ids))
+                (reply! third-request {:success true})
+                (reply! first-request {:success true})
+                (let [shutdown (next!)]
+                  (is (= (:method shutdown) "runtime.shutdown"))
+                  (reply! shutdown {}))
+                (is (= (ex-data (bounded closing))
+                       {:session-id (get-in second-request [:params :sessionId]) :reason "busy"}))))))))))
+
+(deftest the-detach-deadline-retires-hooks-even-for-sessions-still-waiting-for-a-slot
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (doseq [id ["held" "deleting"]]
+        (let [opening (try-open c {:session-id id :hooks {:handlers {:on-session-end (constantly {})}}})]
+          (reply! (next!) {:sessionId id})
+          (bounded opening)))
+      (let [deleting (future (try (sdk/delete-session!! c "deleting") (catch Exception e (:type (ex-data e)))))
+            inventory (next!)
+            deadline (a/chan) clock a/timeout]
+        (with-redefs-fn
+          {#'client/shutdown-detach-limit 1}
+          (fn []
+            (let [[closing detach]
+                  (with-redefs [a/timeout (fn [^long ms] (if (= ms 10000) deadline (clock ms)))]
+                    (let [closing (future (try (sdk/close!! c) (catch Exception e e)))]
+                      [closing (next!)]))]
+              (is (= [(:method detach) (:params detach)] ["session.detach" {:sessionId "held"}]))
+              (reply! inventory {:sessions []})
+              (is (= (bounded deleting) :session-delete-unconfirmed))
+              (a/close! deadline)
+              (let [shutdown (next!)]
+                (is (= (:method shutdown) "runtime.shutdown"))
+                (send! {:id "late" :method "hooks.invoke"
+                        :params {:sessionId "deleting" :hookType "sessionEnd" :input {}}})
+                (is (= (get-in (next!) [:error :code]) -32001))
+                (reply! shutdown {}))
+              (is (= (ex-message (bounded closing)) "Session detach deadline expired")))))))))
+
 (deftest graceful-close-drains-storage-and-only-the-open-sessions-end-hook
   (with-runtime fs-options
     (fn [c send! next! reply!]
