@@ -33,6 +33,7 @@
         id (some-> reg :id deref)]
     (and reg (not (some-> reg :retired? deref))
          (or (identical? reg (get-in entries [:cleanup id]))
+             (identical? reg (:fs-resolver entries))
              (identical? reg (some-> (get-in entries [:cleanup id :end-hook]) deref))
              (and (client-open?)
                   (or (identical? reg (:ui entries))
@@ -73,44 +74,46 @@
   (when-let [^CompletableFuture waiting @task]
     (.completeExceptionally waiting (inactive))))
 
-(defn- release-prompt-side! [^Semaphore slots prompt side]
+(defn- reserve! [^Semaphore slots pool]
+  (when (.tryAcquire slots) {:slots slots :pool pool :permit (atom :protocol)}))
+
+(defn- release-side! [{:keys [^Semaphore slots permit]} side]
   (let [remaining (if (= side :protocol) :application :protocol)
-        [before _] (swap-vals! (:permit prompt) #(cond (= % :both) remaining (= % side) :released :else %))]
+        [before _] (swap-vals! permit #(cond (= % :both) remaining (= % side) :released :else %))]
     (when (= before side) (.release slots))))
 
-(defn- run-prompt! [^Semaphore slots prompt work]
+(defn- run-reserved! [reservation work]
   ;; FutureTask.get can return on cancellation while the callback still runs.
   ;; The last of the protocol worker and the application worker returns the
   ;; permit. Before the application starts, only the protocol worker owns it.
-  (let [permit (:permit prompt)]
-    (when-not (compare-and-set! permit :protocol :both) (throw (inactive)))
-    (try (work) (finally (release-prompt-side! slots prompt :application)))))
+  (when-not (compare-and-set! (:permit reservation) :protocol :both) (throw (inactive)))
+  (try (work) (finally (release-side! reservation :application))))
 
-(defn- run-job! [{:keys [registry pool human-pool interrupts] :as owner} reg until prompt kind work]
-  (let [^ThreadPoolExecutor pool (if prompt human-pool pool)
+(defn- run-job! [{:keys [registry pool interrupts] :as owner} reg until reservation kind work]
+  (let [^ThreadPoolExecutor pool (or (:pool reservation) pool)
         result (CompletableFuture.)
         completed? (volatile! false)
         job (FutureTask. ^Callable
              (fn []
                (try
                  (check-deadline! until)
-                 (check-live! owner reg prompt)
+                 (check-live! owner reg reservation)
                  (.complete result (scope/invoke (:conn owner) (:retired? reg) kind
-                                                 #(if prompt (run-prompt! (:human-slots owner) prompt work) (work))))
+                                                 #(if reservation (run-reserved! reservation work) (work))))
                  (catch Throwable t (.completeExceptionally result t) (throw t)))))
         interrupt (interruption/task interrupts job)
         runner (fn [] (try (.run job) (finally (interrupt :finish))))
         cancel! (fn []
                   (if (.remove pool ^Runnable runner) (.cancel job false) (interrupt :cancel)))]
     (locking registry
-      (check-live! owner reg prompt)
+      (check-live! owner reg reservation)
       (.execute pool ^Runnable runner)
       (swap! (:jobs reg) assoc job [result cancel!])
-      (when-let [task (:task prompt)] (vreset! task result)))
+      (when-let [task (:task reservation)] (vreset! task result)))
     (try
       (let [v (.get result (- until (System/nanoTime)) TimeUnit/NANOSECONDS)]
         (locking registry
-          (check-live! owner reg prompt)
+          (check-live! owner reg reservation)
           (check-deadline! until)
           (vreset! completed? true)
           v))
@@ -126,7 +129,7 @@
         ;; A valid answer can be published before its FutureTask returns.
         ;; Only a failed or abandoned wait needs to interrupt application work.
         (when-not @completed?
-          (when-let [ch (:ch prompt)] (a/close! ch))
+          (when-let [ch (:ch reservation)] (a/close! ch))
           (cancel!))
         (swap! (:jobs reg) dissoc job)))))
 
@@ -225,9 +228,10 @@
 
 (defn seal-cleanup! [{:keys [registry] :as owner}]
   (locking registry
-    (let [routes (vals (:cleanup @registry))]
-      (with-reply-revocation owner (swap! registry dissoc :cleanup))
-      (doseq [route routes] (cancel-cleanup! route)))))
+    (let [{:keys [cleanup fs-resolver]} @registry]
+      (with-reply-revocation owner (swap! registry dissoc :cleanup :fs-resolver))
+      (when fs-resolver (cancel-jobs! fs-resolver))
+      (doseq [route (vals cleanup)] (cancel-cleanup! route)))))
 
 (defn prepare!
   "Admit a token provider before the runtime knows the cloud session ID."
@@ -289,12 +293,12 @@
   (cond-> params
     (:credential reg) (assoc-in ["github" "tokenProviderRegistrationId"] (get-in reg [:credential :registration-id]))))
 
-(defn- release-prompt! [{:keys [registry ^Semaphore human-slots]} reg id prompt]
-  (when prompt
+(defn- release-reservation! [{:keys [registry]} reg id reservation]
+  (when reservation
     (locking registry
-      (when (and (:ch prompt) (identical? prompt (get @(:prompts reg) id)))
+      (when (and (:ch reservation) (identical? reservation (get @(:prompts reg) id)))
         (swap! (:prompts reg) dissoc id))
-      (release-prompt-side! human-slots prompt :protocol))))
+      (release-side! reservation :protocol))))
 
 (defn- offer-reply! [{:keys [registry reply-barrier] :as owner} reg id shell-prompt reply offer!]
   (let [lock (.readLock ^ReentrantReadWriteLock reply-barrier)
@@ -309,7 +313,7 @@
                   (finally (.unlock lock))))]
     (if shell-prompt
       (locking registry
-        (try (offer) (finally (release-prompt! owner reg id shell-prompt))))
+        (try (offer) (finally (release-reservation! owner reg id shell-prompt))))
       (offer))))
 
 (defn- run-ui! [owner {:keys [schedule run!] :as reg} id until]
@@ -336,7 +340,7 @@
                        {:result nil}))
         (finally (reset! available? false))))))
 
-(defn- prepare [{:keys [registry ^Semaphore human-slots] :as owner}
+(defn- prepare [{:keys [registry human-slots human-pool pool] :as owner}
                 method {:keys [request-id session-id registration-id hook-type] :as params}]
   (locking registry
     (let [routes @registry
@@ -344,7 +348,7 @@
           cleanup (get-in routes [:cleanup session-id])
           end-hook (some-> cleanup :end-hook deref)
           reg (cond
-                (fs/method->op method) (when (:provider cleanup) cleanup)
+                (fs/method->op method) (if (:provider cleanup) cleanup (:fs-resolver routes))
                 (and (= method "hooks.invoke") (= hook-type "sessionEnd") end-hook)
                 (when @(:confirmed? end-hook) end-hook)
                 (= method "gitHubToken.getToken") (get-in routes [:credentials registration-id])
@@ -360,20 +364,38 @@
           handler-key (human-handlers method)
           eligible? (and handler-key (active? owner reg) (get-in reg [:callbacks :interaction handler-key])
                          (or (not shell?) (and (not existing) (interaction/shell-request? params))))
-          prompt (when (and eligible? (.tryAcquire human-slots))
-                   (cond-> {:permit (atom :protocol)}
-                     shell? (merge (signal) {:task (volatile! nil)})))]
-      (when (and shell? prompt) (swap! (:prompts reg) assoc request-id prompt))
+          reservation (cond
+                        (:resolve-provider reg) (reserve! (:slots reg) pool)
+                        eligible? (when-let [r (reserve! human-slots human-pool)]
+                                    (cond-> r shell? (merge (signal) {:task (volatile! nil)}))))]
+      (when (and shell? reservation) (swap! (:prompts reg) assoc request-id reservation))
       ;; Cancellation cannot queue behind the prompt it must wake. Ingress
       ;; order also prevents a delayed cancel from aborting a reused request ID.
       (when (and (= method "shellAuthentication.cancel") existing)
         (cancel-prompt! existing))
-      (cond-> {:params [reg params prompt (deadline (if prompt 300 60)) (and eligible? (nil? prompt))]}
-        reg (assoc :offer-reply! #(offer-reply! owner reg request-id (when shell? prompt) %1 %2))
-        prompt (assoc :release! #(release-prompt! owner reg request-id prompt))))))
+      (cond-> {:params [reg params reservation (deadline (if (and eligible? reservation) 300 60))
+                        (and eligible? (nil? reservation))]}
+        reg (assoc :offer-reply! #(offer-reply! owner reg request-id (when shell? reservation) %1 %2))
+        reservation (assoc :release! #(release-reservation! owner reg request-id reservation))))))
 
-(defn- handle [{:keys [fs-config human-slots] :as owner} method [reg params prompt until surplus?]]
+(defn- resolved-filesystem! [owner {:keys [resolve-provider] :as reg} reservation until op {:keys [session-id] :as params}]
+  (cond
+    (or (not (string? session-id)) (str/blank? session-id))
+    {:error {:code -32602 :message "Expected a nonblank session ID"}}
+    (nil? reservation) {:error {:code -32000 :message "Session filesystem resolver is busy"}}
+    :else
+    (let [caps (get-in owner [:fs-config :capabilities])]
+      (run-job! owner reg until reservation :filesystem
+                (fn []
+                  (let [provider (scope/invoke (:conn owner) nil :factory #(resolve-provider session-id))]
+                    (fs/validate-provider caps provider)
+                    (check-live! owner reg reservation)
+                    (check-deadline! until)
+                    (fs/handle call provider caps op params)))))))
+
+(defn- handle [{:keys [fs-config] :as owner} method [reg params reservation until surplus?]]
   (let [op (fs/method->op method)
+        prompt (when-not op reservation)
         shell? (= "shellAuthentication.request" method)
         reply (try
                 (cond
@@ -383,6 +405,7 @@
                   surplus? (unavailable method)
                   (and shell? (nil? prompt)) {:result interaction/shell-cancel}
                   (and op (nil? fs-config)) {:error {:code -32601 :message "Method not found"}}
+                  (:resolve-provider reg) (resolved-filesystem! owner reg reservation until op params)
                   ;; Wait on the protocol worker, not the reader or the pool
                   ;; that must run the filesystem factory. Revocation delivers nil.
                   op (let [provider (when reg (deref (:provider reg)
@@ -417,8 +440,8 @@
                               :else {:code -32603 :message "Reverse callback failed"})}))
                 (finally
                   ;; Only shell prompts retain an ID through the outgoing offer.
-                  (when (and prompt (not shell?))
-                    (release-prompt-side! human-slots prompt :protocol))))
+                  (when (and reservation (not shell?))
+                    (release-side! reservation :protocol))))
         out (a/chan 1)]
     (a/offer! out reply)
     (a/close! out)
@@ -431,7 +454,7 @@
       (remove-watch (:state-atom conn) registry)
       (doseq [reg (distinct (concat (vals (:sessions @registry)) (vals (:credentials @registry))))]
         (unregister! owner reg))
-      (doseq [cleanup (vals (:cleanup @registry))] (cancel-cleanup! cleanup))
+      (seal-cleanup! owner)
       (when-let [ui (:ui @registry)] (cancel-jobs! ui))
       (with-reply-revocation owner (reset! registry nil))
       ;; Revoked tasks already have a bounded interrupt owner. shutdownNow
@@ -453,7 +476,8 @@
 
 (defn open!
   "Install the sole reverse boundary before connect. Short callbacks have 4
-  workers, 32 queue slots and 60 seconds. User input, plan exit, auto-mode and
+  workers, 32 queue slots and 60 seconds. At most 2 requests without a session
+  provider can use them for filesystem lookup and I/O. User input, plan exit, auto-mode and
   shell prompts share at most 4 reservations and a 5-minute deadline. Only
   reserved work enters the bounded handoff queue. Reserve a protocol worker
   for other requests, except in a single-worker test connection.
@@ -461,13 +485,16 @@
   ([conn opts] (open! conn opts nil))
   ([conn opts run-ui-action!] (open! conn opts run-ui-action! (constantly true)))
   ([conn opts run-ui-action! client-open?]
-   (when (contains? opts :session-fs) (fs/provider-params (:session-fs opts)))
+   (fs/client-params opts)
    (let [ui (when-let [schedule (:run-on-ui-thread opts)]
               (when-not (and (fn? schedule) (fn? run-ui-action!))
                 (throw (ex-info "Native UI scheduling requires a host dispatcher and action runner" {})))
               {:schedule schedule :run! run-ui-action! :jobs (atom {})})
-         registry (atom {:sessions {} :credentials {} :ui ui})
-         human-limit (max 1 (min 4 (dec (.getMaximumPoolSize ^ThreadPoolExecutor (:request-executor conn)))))
+         available (max 1 (dec (.getMaximumPoolSize ^ThreadPoolExecutor (:request-executor conn))))
+         human-limit (min 4 available)
+         resolver (when-let [resolve-provider (:resolve-session-fs-provider opts)]
+                    {:resolve-provider resolve-provider :slots (Semaphore. (min 2 available)) :jobs (atom {})})
+         registry (atom {:sessions {} :credentials {} :ui ui :fs-resolver resolver})
          base {:registry registry :client-open? client-open? :reply-barrier (:reply-barrier conn)
                :pool (worker-pool 4 (ArrayBlockingQueue. 32) "copilot-native-reverse")
                :human-pool (worker-pool human-limit (ArrayBlockingQueue. human-limit) "copilot-native-prompt")

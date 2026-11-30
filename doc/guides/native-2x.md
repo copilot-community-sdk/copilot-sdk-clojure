@@ -50,7 +50,7 @@ live progress, choose the primitives below.
 | Connect over TCP, join a parent extension, or isolate native failures in a separate runtime process | No transport equivalent. Keep the 1.x application or redesign the process boundary. |
 | Reuse local credentials or coding tools by default | Select `:mode` explicitly. Use `:empty` with isolated storage and a tool allowlist for an application; use `:coding-agent` only when the application intends the runtime to act as a coding agent. |
 | Reuse a saved 1.x session | Do not assume on-disk compatibility. Keep a backup and a separate 2.x storage directory. Resume/delete operate on the native runtime's store. |
-| Keep many sessions with an event callback | In 2.x, `:on-event` reserves one of 16 workers per client, even for an idle session. When all are occupied, another observed open or resume fails with `:observer-capacity`. For more streams on the same client, omit the callback and [subscribe before sending](../reference/API.md#events-and-history). |
+| Keep many sessions with an event callback | Set `:events {:on-event f}` at open or resume to include startup events. Idle sessions reserve no worker. Up to 16 callbacks run at once per client; [each observer has its own queue and overflow limit](../reference/API.md#events-and-history). |
 | Run Clojure code against the Copilot Java SDK | The Clojure library binds the Rust C interface through JNA. Only the platform **runtime** artifact is required in addition to the Clojure SDK and its dependencies. |
 
 In-process is not a sandbox. Tool handlers, approved actions, model requests,

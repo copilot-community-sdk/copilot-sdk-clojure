@@ -329,3 +329,13 @@
           :wire-error (is (= (:error reply) (:error (ex-data error))))))
       (resolve! {:ok nil})
       (is (empty? (:waiters @state))))))
+
+(deftest a-reentrant-turn-keeps-an-already-known-delivery-failure
+  (let [state (turn/new-state)
+        cause (ex-info "Observer stopped" {:type :observer-stopped})
+        receipt (doto (a/promise-chan) (a/offer! {:error cause}) (a/close!))
+        op (turn/start-turn! state (fn [_ _]
+                                     (turn/publish! state {:id "done" :type :copilot/session.idle} receipt)
+                                     (assoc (wire-reply {:result (native-result "done")}) :observer-scope (volatile! {})))
+                             {})]
+    (is (identical? (:error (one op)) cause))))

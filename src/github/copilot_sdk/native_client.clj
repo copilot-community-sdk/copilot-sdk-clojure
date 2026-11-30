@@ -334,7 +334,7 @@
         (let [paths (:builtin-directories plugins)]
           (when-not (and (vector? paths) (every? absolute-path? paths))
             (throw (ex-info "Expected a vector of absolute host paths" {:path [:plugins :builtin-directories]}))))))
-    {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins)
+    {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins :resolve-session-fs-provider)
              (seq oauth) (update :github dissoc :client-id :client-secret)
              (some? trace) (update :observability dissoc :on-get-trace-context))
      :connect (let [identity (into {} (keep (fn [[k v]] (when (seq v) [(info-keys k) v]))) info)]
@@ -348,8 +348,7 @@
     (throw (ex-info "Expected keyword client options with :mode :empty or :coding-agent"
                     {:type :invalid-client-options})))
   (let [{:keys [connect] host-opts :host} (client-settings opts)
-        fs-config (:session-fs opts)
-        fs-params (when (contains? opts :session-fs) (fs/provider-params fs-config))
+        fs-params (fs/client-params opts)
         rollback (volatile! [])]
     (try
       (let [{:keys [in out close! configure-ui! run-ui-action!]} (host/open! host-opts)
@@ -385,7 +384,7 @@
         (let [paths (get-in opts [:plugins :builtin-directories])]
           (when (seq paths)
             (rpc/send-request! conn "plugins.builtin.set" {:paths paths} 10000)))
-        (when fs-config
+        (when fs-params
           (when-not (true? (:success (rpc/send-request! conn "sessionFs.setProvider" fs-params 10000)))
             (throw (ex-info "Runtime did not register the session filesystem" {:type :session-fs-rejected}))))
         (let [client (Client. conn (select-keys opts [:mode :base-directory]) owner reverse-owner discover lifecycle sessions held close-host)]
@@ -1262,8 +1261,8 @@
 (defn- submit-turn [^Session s message admission]
   (let [request (submit s "session.sendAndWait" (options/send-params (.-id s) message) nil
                         (assoc admission :request-owner (:token (.-registration s))) true)]
-    (if-let [receipt (callbacks/current-observer-receipt (:token (.-registration s)))]
-      (assoc request :observer-delivery receipt)
+    (if-let [observer (scope/current-observer (.-connection (.-client s)))]
+      (assoc request :observer-scope observer)
       request)))
 
 (defn- operation [method f project]

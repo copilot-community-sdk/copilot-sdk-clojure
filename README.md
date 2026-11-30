@@ -34,10 +34,15 @@ The application code is short:
 ;; => "The capital of Japan is Tokyo."
 ```
 
-Choose the mode, storage, and credentials explicitly. `:empty` requires an
-isolated **session** storage location and an explicit session tool allowlist;
-`[]` means no tools. The storage root does not confine all native process
-writes; see [deployment limits](./doc/getting-started.md#add-the-sdk-to-another-application).
+This personal demo opts in to your signed-in account on the client. For a
+shared service that uses GitHub-backed models, omit `[:github :token]` on
+the `:empty` client and leave `[:github :use-logged-in-user?]` off. Pass the
+intended user's [token or token provider](./doc/reference/API.md#session-options)
+in the session options on both create and resume.
+
+`:empty` requires an isolated **session** storage location and an explicit
+session tool allowlist; `[]` means no tools. The storage root does not confine
+all native process writes; see [deployment limits](./doc/getting-started.md#add-the-sdk-to-another-application).
 `query-once!!` owns one client and session, waits for this prompt's text,
 and closes both. For a follow-up, use `h/query!!` on an open session.
 Use `copilot.sdk/send-and-wait!!` for the full event or `copilot.sdk/start-turn!`
@@ -59,7 +64,7 @@ the platform binary or publishing it.
 | Port a 1.x application or check a deployment constraint | [Migration from 1.x](./doc/guides/native-2x.md) |
 | Look up operations, option maps, or event behavior | [API reference](./doc/reference/API.md) |
 | Run a live model demo or a credential-free smoke test | [Executable examples](./examples/README.md) |
-| Understand the in-process boundary | [Native runtime decision](./doc/adr/2026-11-24-native-only-runtime.md) |
+| Choose where sessions run and where tools act | [Deployment patterns](./doc/guides/deployment.md) |
 | Verify the JAR from another JVM before release | [Candidate and release checks](./PUBLISHING.md) |
 
 The compatibility target is the **stable in-process** surface of the

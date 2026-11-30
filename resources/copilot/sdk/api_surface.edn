@@ -561,6 +561,7 @@
   :copilot.sdk.specs/max-tool-turns
   :copilot.sdk.specs/mcp-call-tool-result
   :copilot.sdk.specs/non-blank-string
+  :copilot.sdk.specs/resolve-session-fs-provider
   :copilot.sdk.specs/result-type
   :copilot.sdk.specs/session-fs
   :copilot.sdk.specs/session-fs-provider

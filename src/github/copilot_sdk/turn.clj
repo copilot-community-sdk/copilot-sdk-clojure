@@ -188,7 +188,7 @@
       ;; EOF keeps reader-owned replies; explicit release takes unfinished waits.
       (if (contains? (:waiters before) signal) outcome (or (waits-closed before) outcome)))))
 
-(defn- await-response [state signal {:keys [reply cancel! observer-delivery]} deadline timeout-ms structured?]
+(defn- await-response [state signal {:keys [reply cancel! observer-scope]} deadline timeout-ms structured?]
   (a/go
     (settle-wait!
      state signal
@@ -207,20 +207,23 @@
                                    (when (= port deadline) (throw (timeout-error timeout-ms)))
                                    v))]
              (when-let [e (:error publication)] (throw e))
-             ;; An active observer cannot finish the event queued behind its own
-             ;; callback. If it already returned, the normal delivery fence applies.
-             (when-not (and observer-delivery (not (p/closed? observer-delivery)))
-               (when-let [receipt (:receipt publication)]
-                 (let [[v port] (a/alts! [signal deadline receipt] :priority true)]
-                   (cond
-                     (= port signal) (throw (:error v))
-                     (= port deadline) (throw (timeout-error timeout-ms))
-                     ;; A stopped observer can discard the completion. Handler
-                     ;; exceptions and observer queue overflow remain local.
-                     (#{:session-closed :observer-drain-timeout :observer-stopped}
-                      (some-> v :error ex-data :type)) (throw (:error v))
-                     (nil? v) (throw (ex-info "Observer closed without a receipt"
-                                              {:type :missing-observer-receipt}))))))
+             (when-let [receipt (:receipt publication)]
+               ;; All workers on this client could be waiting for turns. A live
+               ;; observer takes a ready receipt but never waits for a worker.
+               (let [ports [signal deadline receipt]
+                     [v port] (if (and observer-scope @observer-scope)
+                                (a/alts! ports :priority true :default nil)
+                                (a/alts! ports :priority true))]
+                 (cond
+                   (= port signal) (throw (:error v))
+                   (= port deadline) (throw (timeout-error timeout-ms))
+                   (= port :default) nil
+                   ;; A stopped observer can discard the completion. Handler
+                   ;; exceptions and observer queue overflow remain local.
+                   (#{:session-closed :observer-drain-timeout :observer-stopped}
+                    (some-> v :error ex-data :type)) (throw (:error v))
+                   (nil? v) (throw (ex-info "Observer closed without a receipt"
+                                            {:type :missing-observer-receipt})))))
              (response-outcome response structured?))))
        (catch Exception e (failure e))
        (catch Error e (settle-wait! state signal nil) (throw e))))))

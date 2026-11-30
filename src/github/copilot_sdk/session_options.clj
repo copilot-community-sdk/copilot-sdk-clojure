@@ -397,7 +397,7 @@
                     {:type :invalid-conversation-config})))
   (let [{:keys [client session]} config]
     (create-params client session)
-    (when (contains? client :session-fs) (fs/provider-params (:session-fs client)))
+    (fs/client-params client)
     (fs/check-session-provider! (:session-fs client) (get-in session [:state :create-session-fs-provider])))
   config)
 

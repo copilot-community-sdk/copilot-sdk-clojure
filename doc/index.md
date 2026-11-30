@@ -8,7 +8,7 @@ Use the native Clojure SDK to run Copilot inside your JVM.
 | Update a CLI-based application | [Migration from 1.x](guides/native-2x.md) |
 | Choose an operation, handle errors, and release resources | [Public API](reference/API.md) |
 | Run the demos | Use `./run-all-examples.sh --live` for the portable live suite, or `./run-all-examples.sh` for offline smoke tests. Add a demo name to run just one. See `examples/README.md`. |
-| Understand deployment and ownership | [Native runtime decision](adr/2026-11-24-native-only-runtime.md) |
+| Choose where sessions run and where tools act | [Deployment patterns](guides/deployment.md), [native runtime decision](adr/2026-11-24-native-only-runtime.md) |
 | Understand turn results and live session events | [Turn completion decision](adr/2026-11-27-turn-completion.md) |
 | Maintain event schemas or documentation | [Code generation](codegen.md), [documentation style](style.md) |
 

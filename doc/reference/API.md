@@ -27,6 +27,19 @@ as `h` for the text, JSON and scope helpers.
 | `(force-close!! client)` | Stop waiting for detach and shutdown acknowledgments, even if graceful client close is in progress. Wait for local cleanup and the native callback safety barrier. |
 | `(delete-session!! client id)` | Permanently remove an exactly listed session from the client's default runtime store and invalidate its matching open handle. Return `nil` on success. Deletion never expands a UUID prefix. |
 
+In a shared service, store each full session ID with its owning user or tenant
+in trusted application storage. Before calling `resume-session!!` or
+`with-resumed-session`, check the authenticated caller's access against that
+record. Pass the stored ID only if the check succeeds. Neither knowing the ID
+nor supplying a valid model credential authorizes access to saved history.
+
+On shared runtime-owned storage, use full canonical UUIDs, such as those the
+SDK generates for local sessions. Reject caller-supplied prefixes and do not
+assign custom IDs that look like abbreviated UUIDs: the SDK looks them up by
+prefix on resume, even if you stored the entire custom ID. With an
+[application-owned session filesystem](#session-filesystem), the SDK passes
+the exact ID without a prefix lookup.
+
 Keep scopes open until operations that use them finish. Blocking functions
 and macros do not belong inside `go`. The three scope macros retain the
 primary failure when cleanup also fails. Treat a client close failure as
@@ -74,7 +87,9 @@ accepted the session but a later setup step failed: the original error
 retains the failed detach, and only the initialized filesystem stays
 available. A session-end hook becomes eligible only after all required
 setup requests succeed, not when the initial create or resume is acknowledged.
-A successful detach or shutdown acknowledgment ends this access. The SDK
+A successful detach or shutdown acknowledgment ends access to that session's
+provider. A [client filesystem resolver](#session-filesystem) can serve new
+requests after detach. The SDK
 requests interruption of pending file operations without running application
 stream cleanup on the response reader. It cannot stop code that ignores
 interruption. Client close gives its reverse-request
@@ -373,8 +388,9 @@ three actions. Content accompanying `:decline` or `:cancel` is not consent:
 |---|---|---|
 | `:mode` | `:empty` or `:coding-agent` | Required. There is no default to start a subprocess. |
 | `:base-directory` | Nonblank string | Copilot session and cache root, not a boundary for all process writes. Required for `:empty` unless you supply `:session-fs`. Use a directory private to the tenant or application; see [deployment limits](../getting-started.md#add-the-sdk-to-another-application). |
-| `:session-fs` | Map | Omitted uses the runtime's own filesystem. Requires the matching provider on each create/resume; see below. |
-| `:github` | Map | Optional `:token` string and `:use-logged-in-user?` boolean. Automatic login is off by default in `:empty`; `:coding-agent` can use the logged-in user when no token is supplied. For runtime-managed GitHub.com sign-in, see below. |
+| `:session-fs` | Map | Omitted uses the runtime's own filesystem. Requires a [session filesystem provider](#session-filesystem) on each create and resume. |
+| `:resolve-session-fs-provider` | Function of one session ID | Optional; requires `:session-fs`. Resolves storage for a filesystem request when no session provider is attached. Omit to reject those requests. |
+| `:github` | Map | `:token` and `:use-logged-in-user?` set account defaults for this client's embedded runtime, not for other clients in the JVM. Automatic login is off by default in `:empty`; `:coding-agent` can use the logged-in user when no token is supplied. For OAuth application identity, see `:client-id` and `:client-secret` below. |
 | `:client-info` | Map | Optional string `:application-name`, `:application-version`, `:integration-name`, and `:integration-version` identify the host at connection time. |
 | `:models` | Map | Optional zero-argument `:on-list` supplies a vector of model descriptions, directly or on a core.async channel. Omit to use the runtime's list. |
 | `:plugins` | Map | `:builtin-directories` is a vector of trusted absolute host paths. Omitted or `[]` registers none. This is distinct from session-level plugin discovery. |
@@ -487,6 +503,12 @@ registration failure prevents opening the client.
 Pass a map on create or resume. Unknown options fail rather than silently
 falling back to a CLI. Omit a key to use its default; `nil` is not a general
 substitute for omission. Common configuration groups are listed below.
+
+For a shared service that uses GitHub-backed models, use `:empty` without
+a client token and leave automatic login off. On each create and resume,
+pass the intended user's `[:github :token]` or `[:github :token-provider]`
+in the session options. This selects the GitHub account, not the owner of
+the saved conversation.
 
 | Key or group | Type and use | Default or omission |
 |---|---|---|
@@ -688,8 +710,10 @@ use `{:kind :reject}` for other requests.
 ```
 
 Pass this map, together with explicit model configuration, to `with-session`.
-Tool execution and permission decisions run in the application. Do not
-attribute an automated decision to a person.
+Tool execution and permission decisions run in the application. In a shared
+service, each tool handler must check that the authenticated caller may perform
+the requested operation. A model credential does not replace that check. Do
+not attribute an automated decision to a person.
 
 On a tool definition, `:only-overrides-built-in-tool? true` replaces the
 same-named built-in only if it exists for the session and executing model,
@@ -973,6 +997,36 @@ factory. SDK callback workers do not inherit the opener's Java
 `InheritableThreadLocal` values, and the same worker can serve other sessions.
 The application owns storage, tenant isolation and access checks.
 
+To serve filesystem requests without an attached session, also supply
+`:resolve-session-fs-provider` on the **client**. For example, keep a map of
+the exact session IDs that this client may access:
+
+```clojure
+(defn storage-options [session-fs authorized-providers]
+  {:session-fs session-fs
+   :resolve-session-fs-provider
+   (fn [session-id]
+     (or (get @authorized-providers session-id)
+         (throw (ex-info "Session storage is unavailable" {}))))})
+```
+
+The resolver receives the session ID, not a path or proof of authorization.
+Check access on every call and return a provider map directly, backed by the
+same store for that ID. The SDK does not cache the map. A thrown exception,
+`nil`, or a provider missing a declared capability fails the request before
+any file operation. The SDK does not send the lookup exception text or try local
+storage. The resolver has the same lifecycle restrictions as the session factory.
+
+An attached provider takes priority, including while its factory runs and
+during detach. A request already routed to that provider never switches to
+the resolver. New requests can use the resolver after detach is acknowledged.
+During graceful client close the resolver remains available for the
+runtime's final writes, until the shutdown acknowledgment or connection close.
+Force-close also revokes it. At most two detached requests per client share
+the existing callback workers; excess requests fail without calling the resolver.
+Lookup and I/O share one 60-second deadline. Code that ignores interruption
+keeps its slot until it returns, even after timeout. Use bounded, interruptible I/O.
+
 Provider functions take **positional arguments**. Path and content arguments
 below are strings unless marked as bytes. Mode is an integer or `nil`;
 omitted `recursive?` and `force?` flags arrive as `false`. For a missing file,
@@ -1055,28 +1109,34 @@ with an error.
 As on an ordinary core.async channel, a `take!` callback must not block.
 For blocking work, take with `<!!` on a thread your application owns.
 
-An `:on-event` callback reserves one of **16 observer workers per client**,
-even while its session is idle. If all workers are occupied, a create or
-resume with another observer fails with `:observer-capacity`. Closing a
-session lets its worker drain and exit; a blocked callback holds its slot
-until it returns. This is not a limit on sessions without `:on-event`.
-For more event streams on one client, omit `:on-event` and use `subscribe`
-after open or resume, before sending a prompt. A subscription does not
-replay events that arrived before it was attached.
+Use `:events {:on-event f}` at open or resume to receive startup events.
+Unlike this callback, `subscribe` does not replay events from before
+registration. An idle callback reserves no worker. Up to **16 observer
+callbacks per client** can run at once, and only one runs per session handle.
+If all workers are busy, other sessions can still open or resume. Their
+callbacks wait. After each callback, a session with more events goes to
+the back of the queue. A blocked callback keeps its worker until it returns.
 
-Observer callbacks run in order for one session, and their return values
-are ignored. A type check inside a callback also runs after admission to
-the observer's queue. Keep callbacks short; do not
-return a channel expecting the SDK to await its work. A slow observer can
-overflow its bounded queue. A turn's wait normally includes delivery of its
-completion event to that observer. One exception prevents a circular wait:
-if the observer starts a follow-up on the same session and is still handling
-the original event, the follow-up can return when the runtime reply and
-matching event arrive. The observer still receives both events in order.
-Independent callers keep the normal delivery guarantee. If shutdown cancels
+Each observer buffers **64 entries**. A retained startup batch takes one
+entry and runs in order before live events for that session. There is no
+separate client-wide buffer limit. If another event does not fit, the SDK
+stops that observer and discards its pending events. When a worker is free,
+the callback receives `{:error ex}` with `:type :observer-overflow` in
+`(ex-data ex)`, unless delivery was cancelled. Other observers, subscriptions
+and decisions continue.
+
+Keep callbacks short. A type check inside a callback runs after the event
+enters its queue. The SDK ignores the return value, including a channel.
+A turn normally waits for its session's observer to receive the named
+completion event. A turn started by an observer on the **same client** still
+waits for the runtime reply and matching event. If the starting callback
+is still running at that point, the turn does not wait for pending callback
+delivery: all 16 workers could be waiting for turns on another session.
+The target observer still receives events in order. Independent callers,
+observers on other clients, and work that outlives the starting callback
+keep the normal delivery guarantee. If shutdown cancels
 delivery of the completion event, the outstanding turn fails rather than
-returning a successful result. Overflow ends the observer with an explicit error,
-not the other subscribers. A callback exception is logged; it does not turn
+returning a successful result. A callback exception is logged; it does not turn
 a successful runtime response into a failed turn. If application I/O throws
 a nonfatal exception during interruption, the SDK logs its class without
 including the application's exception message. That exception does not turn

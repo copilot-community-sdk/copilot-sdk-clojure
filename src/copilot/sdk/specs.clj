@@ -130,6 +130,8 @@
                    (and (= "invoke" (.getName m)) (= n (.getParameterCount m))))
                  (.getDeclaredMethods (class f))))))
 
+(s/def ::resolve-session-fs-provider #(accepts-arity? % 1))
+
 (defn- operation-map? [required optional operations]
   (and (keyword-option-map? operations)
        (every? #(contains? operations %) (keys required))

@@ -39,14 +39,15 @@
   detach it to release the runtime's work.
   No other session or connection is closed.
 
-  Up to 16 sessions per connection can own a serial :on-event observer.
-  Each buffers 64 live events; an initial batch retained before registration
-  takes one slot. Handler return values are ignored. Overflow stops that
-  observer only. After an active handler returns it receives a terminal
-  {:error ex} instead of more events.
+  Serial :on-event observers share 16 workers per connection. Only ready
+  observers need a worker. After one callback, a ready observer waits behind
+  the others. Each buffers 64 events; an initial batch retained before
+  registration takes one slot. Handler return values are ignored. Overflow
+  stops that observer only. When a worker is available it receives a terminal
+  {:error ex} instead of more events, unless cancelled.
   Callback errors and interrupted/lost observations are reported separately
   from programmatic event subscriptions. A handler that ignores interruption
-  retains its worker until it exits; new observers cannot exceed the limit.
+  retains its worker until it exits.
   On connection loss, decisions stop immediately. Accepted observations can
   drain for 500 ms after input ends; a timeout fails outstanding receipts."
   (:require [clojure.core.async :as a]
@@ -61,8 +62,8 @@
             [github.copilot-sdk.protocol :as rpc]
             [copilot.sdk.specs :as specs]
             [github.copilot-sdk.util :as util])
-  (:import [java.util.concurrent ArrayBlockingQueue CancellationException ExecutionException FutureTask SynchronousQueue
-            RejectedExecutionException ThreadFactory ThreadPoolExecutor TimeUnit TimeoutException]
+  (:import [java.util.concurrent ArrayBlockingQueue CancellationException ExecutionException FutureTask LinkedBlockingQueue
+            ThreadFactory ThreadPoolExecutor TimeUnit TimeoutException]
            [java.util.concurrent.locks ReentrantReadWriteLock]))
 
 (defn- pool [size queue label]
@@ -130,13 +131,13 @@
   (a/close! receipt)
   receipt)
 
-(defn- finish-observer! [{:keys [queue pending terminal]} cause]
+(defn- finish-observer! [{:keys [^ArrayBlockingQueue queue replay pending terminal]} cause]
   (let [outcome {:error cause}]
     (when (compare-and-set! terminal nil outcome)
       (doseq [receipt @pending] (settle! receipt outcome))
-      (reset! pending #{})
-      (a/close! queue)
-      (while (a/poll! queue)))))
+      (reset! pending #{}))
+    (vreset! replay nil)
+    (.clear queue)))
 
 (defn- retire-requests! [conn id token]
   (when-let [requests (seq (rpc/withdraw-requests! conn token))]
@@ -152,13 +153,14 @@
     (cancel! job)))
 
 (defn- observer-thread? [lane]
-  (identical? (Thread/currentThread) @(:worker lane)))
+  (identical? (Thread/currentThread) (:thread @(:work lane))))
 
-(defn- cancel-observer! [lane cause]
-  (vreset! (:cancelled? lane) true)
+(defn- cancel-observer! [{:keys [work] :as lane} cause]
   (finish-observer! lane cause)
-  (when-not (observer-thread? lane)
-    (when-let [interrupt @(:interrupt lane)] (interrupt :cancel))))
+  (when-let [{:keys [^ThreadPoolExecutor executor queued interrupt]} @work]
+    (if queued
+      (do (.remove executor ^Runnable queued) (vreset! work nil))
+      (when-not (observer-thread? lane) (interrupt :cancel)))))
 
 (def ^:private shutdown-ms 500)
 
@@ -232,11 +234,13 @@
         (.shutdown executor)
         (vreset! active #{})))))
 
-(defn- drain-observer! [{:keys [sessions draining]} {:keys [token observer]}]
-  (when (and observer (not= :closed (:self-release (get @draining token)))
-             (not (.isDone ^FutureTask @(:task observer))))
+(defn- shutdown-if-drained! [{:keys [sessions draining ^ThreadPoolExecutor observers]}]
+  ;; An EOF drain can still need to submit the next event for a ready session.
+  (when (and (nil? @sessions) (empty? @draining)) (.shutdown observers)))
+
+(defn- drain-observer! [{:keys [sessions draining] :as owner} {:keys [token observer]}]
+  (when (and observer @(:work observer) (not= :closed (:self-release (get @draining token))))
     (vswap! draining assoc token observer)
-    (a/close! (:queue observer))
     (a/take! (a/timeout shutdown-ms)
              (fn [_]
                (locking sessions
@@ -247,7 +251,8 @@
                      (vswap! draining dissoc token)
                      (log/warn "Session event observer did not drain before the shutdown deadline")
                      (cancel-observer! lane (ex-info "Session event observer drain timed out"
-                                                     {:type :observer-drain-timeout}))))))
+                                                     {:type :observer-drain-timeout}))
+                     (shutdown-if-drained! owner)))))
              false)))
 
 (defn- stop! [{:keys [sessions draining conn ^ThreadPoolExecutor observers] :as owner} drain?]
@@ -258,7 +263,7 @@
       (remove-watch (:state-atom conn) sessions)
       (if drain?
         (do (doseq [reg (vals regs)] (drain-observer! owner reg))
-            (.shutdown observers))
+            (shutdown-if-drained! owner))
         (doseq [lane (keep :observer (vals regs))]
           (cancel-observer! lane (ex-info "Session observer closed" {:type :session-closed})))))
     (when-not drain?
@@ -287,7 +292,7 @@
                :draining (volatile! {}) :waiting (volatile! [])
                :requests (lane 8 false "copilot-native-request")
                :forms (lane 4 true "copilot-native-form")
-               :observers (pool 16 (SynchronousQueue.) "copilot-native-observer")
+               :observers (pool 16 (LinkedBlockingQueue.) "copilot-native-observer")
                :interrupts (interruption/owner (+ 8 4 16))}]
     ;; The protocol can change its state while holding the reader lock. Signal
     ;; the transition here; never acquire our admission lock from a watch.
@@ -312,59 +317,62 @@
     handler))
 
 (defn- observer-lane [handler]
-  (when handler {:handler handler :queue (a/chan 64) :pending (atom #{})
-                 :task (atom nil) :worker (volatile! nil) :interrupt (volatile! nil)
-                 ;; Overflow settles receipts but can still notify; cancellation revokes that call.
-                 :terminal (atom nil) :cancelled? (volatile! false)}))
+  (when handler {:handler handler :queue (ArrayBlockingQueue. 64) :replay (volatile! nil)
+                 :work (volatile! nil) :pending (atom #{}) :terminal (atom nil)}))
 
-(def ^:private ^:dynamic *observer-delivery* nil)
+(defn- next-observation! [{:keys [^ArrayBlockingQueue queue replay]}]
+  (let [[receipt item :as entry] (if-let [batch @replay] [nil batch] (.poll queue))]
+    (if receipt entry
+        (when (seq item)
+          (vreset! replay (next item))
+          [nil (first item)]))))
 
-(defn current-observer-receipt [token]
-  (when (identical? token (first *observer-delivery*)) (second *observer-delivery*)))
+(defn- deliver-observation! [{:keys [conn sessions]} {:keys [id token observer]} [receipt event]]
+  (let [{:keys [handler pending]} observer
+        outcome (try (scope/invoke conn token :observer #(handler event))
+                     {:ok nil}
+                     (catch Throwable t
+                       (when (fatal? t) (throw t))
+                       (log/warn "Event observer failed" {:session-id id})
+                       {:error (ex-info "Event observer failed" {:type :observer-failed})}))]
+    (when receipt
+      (locking sessions
+        (when (contains? @pending receipt)
+          (swap! pending disj receipt)
+          (settle! receipt outcome))))))
 
-(defn- start-observer! [{:keys [conn sessions observers draining interrupts]} {:keys [id token observer]}]
-  (when-let [{:keys [handler queue pending terminal cancelled? task worker]} observer]
-    (let [notify! (fn [event]
-                    (try (handler event) {:ok nil}
-                         (catch Throwable t
-                           (when (fatal? t) (throw t))
-                           (log/warn "Event observer failed" {:session-id id})
-                           {:error (ex-info "Event observer failed" {:type :observer-failed})})))
-          run (fn []
-                (vreset! worker (Thread/currentThread))
-                (try
-                  (loop []
-                    (if-let [[receipt item] (a/<!! queue)]
-                      (do
-                        (when-not @terminal
-                          (if-not receipt
-                            ;; A retained batch predates all live turns and owns one queue slot.
-                            (doseq [event item :while (not @terminal)]
-                              (let [active (a/chan)]
-                                (try (binding [*observer-delivery* [token active]] (notify! event))
-                                     (finally (a/close! active)))))
-                            (let [outcome (binding [*observer-delivery* [token receipt]] (notify! item))]
-                              (locking sessions
-                                (when (contains? @pending receipt)
-                                  (swap! pending disj receipt)
-                                  (settle! receipt outcome))))))
-                        (recur))
-                      (when (and (not @cancelled?)
-                                 (= :observer-overflow (-> @terminal :error ex-data :type)))
-                        (notify! @terminal))))
-                  (catch InterruptedException _ nil)
-                  (finally
-                    (locking sessions
-                      (vreset! worker nil)
-                      (vswap! draining dissoc token)
-                      (finish-observer! observer (ex-info "Session event observer stopped" {:type :observer-stopped}))))))
-          t (interruption/worker-task #(scope/invoke conn token :observer run))
-          interrupt (interruption/task interrupts t)]
-      (reset! task t)
-      (vreset! (:interrupt observer) interrupt)
-      (try (.execute ^ThreadPoolExecutor observers ^Runnable #(try (.run t) (finally (interrupt :finish))))
-           (catch RejectedExecutionException _
-             (throw (ex-info "No observer workers available" {:type :observer-capacity})))))))
+(declare ^:private schedule-observer!)
+
+(defn- run-observer! [{:keys [sessions draining interrupts] :as owner} {:keys [token observer] :as reg}]
+  (let [{:keys [work]} observer]
+    (when-let [[^FutureTask task interrupt]
+               (locking sessions
+                 (when-let [item (next-observation! observer)]
+                   (let [task (interruption/worker-task #(deliver-observation! owner reg item))
+                         interrupt (interruption/task interrupts task)]
+                     (vreset! work {:thread (Thread/currentThread) :interrupt interrupt})
+                     [task interrupt])))]
+      (try (.run task)
+           (catch Throwable t
+             (locking sessions
+               (finish-observer! observer (ex-info "Session event observer stopped" {:type :observer-stopped})))
+             (throw t))
+           (finally
+             (locking sessions
+               (interrupt :finish)
+               (vreset! work nil)
+               (when-not (schedule-observer! owner reg)
+                 (vswap! draining dissoc token)
+                 (shutdown-if-drained! owner))))))))
+
+(defn- schedule-observer! [{:keys [^ThreadPoolExecutor observers] :as owner} {:keys [observer] :as reg}]
+  ;; The registry lock covers admission and handoff. A ready generation has
+  ;; at most one executor entry, whether it has one event or a full queue.
+  (let [{:keys [work ^ArrayBlockingQueue queue replay]} observer]
+    (when (and (nil? @work) (or @replay (not (.isEmpty queue))))
+      (let [run #(run-observer! owner reg)]
+        (.execute observers ^Runnable run)
+        (vreset! work {:executor observers :queued run})))))
 
 (def ^:private decision-actions
   {"abort" [:abort]
@@ -398,7 +406,7 @@
   session options with the closed create/resume builder; it rejects unimplemented
   callback groups. Replay the same normalized held events in order.
   Keep the returned token, not just the session ID."
-  [{:keys [sessions conn client-open? waiting] :as owner} id opts & [retired? on-failure held-events await-storage?]]
+  [{:keys [sessions conn client-open? waiting]} id opts & [retired? on-failure held-events await-storage?]]
   (let [definitions (get-in opts [:tools :definitions])
         tools (into {} (map (juxt :name tool-handler)) definitions)
         registration {:id id :token (or retired? (volatile! false)) :closed (a/chan) :admission-closed (a/chan)
@@ -428,7 +436,6 @@
         (throw (ex-info "Callback owner is closed" {:type :connection-closed})))
       (when (contains? @sessions id)
         (throw (ex-info "Session already owns callbacks" {:type :session-already-open})))
-      (start-observer! owner reg)
       (swap! sessions assoc id reg))
     registration))
 
@@ -452,26 +459,28 @@
                                  (and observer (observer-thread? observer))
                                  (assoc-in [:observer :self-release] :draining)))))))
 
-(defn- close-observer! [draining token lane]
+(defn- close-observer! [{:keys [draining] :as owner} token lane]
   (when lane
     ;; Self-close stops delivery, but an independent close still owns
     ;; cancellation until the running callback exits.
     (if (observer-thread? lane)
       (vswap! draining assoc token (assoc lane :self-release :closed))
       (vswap! draining dissoc token))
-    (cancel-observer! lane (ex-info "Session observer closed" {:type :session-closed}))))
+    (let [interrupt (cancel-observer! lane (ex-info "Session observer closed" {:type :session-closed}))]
+      (shutdown-if-drained! owner)
+      interrupt)))
 
-(defn close-retired-observer! [{:keys [sessions draining conn]} {:keys [token] :as registration}]
+(defn close-retired-observer! [{:keys [sessions draining conn] :as owner} {:keys [token] :as registration}]
   (await-observer-interrupt!
    (locking sessions
      (when-let [lane (or (get @draining token)
                          (:observer (get @sessions (publication-key sessions registration))))]
        ;; An ordinary acknowledged detach still owes already accepted events.
        (when (or (:self-release lane) (not (connected? conn @(:state-atom conn))))
-         (close-observer! draining token lane)))))
+         (close-observer! owner token lane)))))
   nil)
 
-(defn unregister! [{:keys [sessions draining]} {:keys [token] :as registration}]
+(defn unregister! [{:keys [sessions draining] :as owner} {:keys [token] :as registration}]
   (await-observer-interrupt!
    (locking sessions
      (let [key (publication-key sessions registration)
@@ -479,7 +488,7 @@
        (when reg
          (swap! sessions dissoc key)
          (cancel-requests! reg))
-       (close-observer! draining token (or (:observer reg) (get @draining token))))))
+       (close-observer! owner token (or (:observer reg) (get @draining token))))))
   nil)
 
 (defn close!
@@ -926,16 +935,18 @@
           outcome)))
     (catch Exception e (a/go {:error e}))))
 
-(defn- observe! [reg {:keys [queue pending terminal] :as lane} event]
+(defn- observe! [owner reg {:keys [^ArrayBlockingQueue queue pending terminal] :as lane} event]
   (if-let [outcome @terminal]
     (settle! (a/promise-chan) outcome)
     (let [receipt (a/promise-chan)]
       (swap! pending conj receipt)
-      (when-not (a/offer! queue [receipt event])
+      (when-not (.offer queue [receipt event])
         (let [cause (ex-info "Session event observer overflow"
                              {:type :observer-overflow :session-id (:id reg) :event-id (:id event)})]
           (log/warn "Disabling slow session event observer" (ex-data cause))
-          (finish-observer! lane cause)))
+          (finish-observer! lane cause)
+          (.add queue [nil [@terminal]])))
+      (schedule-observer! owner reg)
       receipt)))
 
 (defn- request-kind [event]
@@ -1003,9 +1014,11 @@
                          (dispatch-observed! owner (get @sessions (:id registration)) event true)))]
       (busy!)))
   (locking sessions
-    (when-let [lane (:observer (get @sessions (publication-key sessions registration)))]
-      (when-not (or @(:terminal lane) (a/offer! (:queue lane) [nil events]))
-        (throw (ex-info "Cannot deliver initial session observations" {:type :observer-overflow}))))))
+    (when-let [{:keys [observer] :as reg} (get @sessions (publication-key sessions registration))]
+      (when (and observer (seq events) (not @(:terminal observer)))
+        (when-not (.offer ^ArrayBlockingQueue (:queue observer) [nil events])
+          (throw (ex-info "Cannot deliver initial session observations" {:type :observer-overflow})))
+        (schedule-observer! owner reg)))))
 
 (defn publish!
   "Return [observer-receipt] for an admitted live event, or nil if its owner
@@ -1017,6 +1030,6 @@
                (when (client-open?)
                  (when-let [reg (get @sessions (publication-key sessions registration))]
                    [(dispatch-observed! owner reg event false)
-                    (when-let [lane (:observer reg)] (observe! reg lane event))])))]
+                    (when-let [lane (:observer reg)] (observe! owner reg lane event))])))]
     (when send-busy! (send-busy!))
     [receipt]))
