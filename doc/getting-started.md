@@ -79,7 +79,7 @@ timeout does not retry or abort a submitted prompt.
 
 ## Add the SDK to another application
 
-Community SDK version in this checkout: `2.0.6.0-SNAPSHOT`. Do not substitute
+Community SDK version in this checkout: `2.0.6.0`. Do not substitute
 a published 1.x JAR or assume a development build is on Maven Central. For example,
 place the 2.x checkout next to your application. On macOS arm64, use this
 application `deps.edn`:
