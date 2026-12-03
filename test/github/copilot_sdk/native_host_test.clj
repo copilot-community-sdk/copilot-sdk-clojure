@@ -187,6 +187,26 @@
 (defn- callback-rooted? [callback]
   (contains? @(var-get #'host/owners) callback))
 
+(deftest owned-controller-admission-precedes-use-and-rolls-back-on-refusal
+  (doseq [accepted? [true false nil]]
+    (let [calls (atom [])
+          cb (atom nil)
+          abi {:start (fn [_ _] 1)
+               :open (fn [_ callback] (reset! cb callback) 2)
+               :admit-owned-host (when (some? accepted?) (fn [id] (swap! calls conj [:admit id]) accepted?))
+               :close (fn [id] (swap! calls conj [:close id (callback-rooted? @cb)]) true)
+               :shutdown (fn [id] (swap! calls conj [:shutdown id]) true)}
+          transport (try (#'host/host-transport abi nil nil) (catch Exception e e))]
+      (try
+        (if (not= accepted? false)
+          (is (= @calls (if accepted? [[:admit 2]] [])))
+          (do
+            (is (= (ex-message transport) "Copilot runtime rejected the SDK-owned controller"))
+            (is (= @calls [[:admit 2] [:close 2 true] [:shutdown 1]]))
+            (is (not (callback-rooted? @cb)))))
+        (finally
+          (when (map? transport) ((:close! transport))))))))
+
 (deftest private-home-deletion-can-retry-after-native-retirement
   (doseq [deferred? [false true]]
     (testing (if deferred? "deferred close" "caller close")
@@ -522,5 +542,5 @@
                                   ["-m" "github.copilot-sdk.native-host-test"]
                                   (fn [_] (throw (ex-info "Host pings must not call a model" {}))))]
     (is (= requests []))
-    (is (= event {:protocol 4 :runtime "1.0.117" :other "pong: other" :large-reply? true
+    (is (= event {:protocol 4 :runtime "1.0.119" :other "pong: other" :large-reply? true
                   :closed? true :survivor "pong: survivor"}))))

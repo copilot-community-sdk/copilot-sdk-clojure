@@ -5,7 +5,7 @@
   '[query basic-chat query-multi session-resume structured-answer structured-output
     query-streaming query-async session-events file-selection file-attachments
     tool-integration permission-policy user-input-simple user-input ask-user-failure
-    elicitation-provider metadata-api model-switch reasoning-effort infinite-sessions
+    elicitation-provider metadata-api extension-events model-switch reasoning-effort infinite-sessions
     config-skill-output lifecycle-hooks multi-agent manual-tool-resume])
 
 (defn -main []

@@ -31,6 +31,9 @@
 (register-fdef! sdk/session-info :args (s/cat :session ::session) :ret (s/nilable map?))
 (register-fdef! sdk/list-models :args (s/cat :client ::client) :ret ::result-channel)
 (register-fdef! sdk/lifecycle-events :args (s/cat :client ::client) :ret ::result-channel)
+(register-fdef! sdk/extension-host-state-events :args (s/cat :client ::client) :ret ::result-channel)
+(register-fdef! sdk/set-extension-host-state-notifications!
+                :args (s/cat :client ::client :enabled? boolean?) :ret ::result-channel)
 (register-fdef! sdk/respond!! :args (s/cat :session ::session :kind #{:tool :permission} :answer map?) :ret any?)
 (register-fdef! sdk/mcp-tool-result :args (s/cat :result ::specs/mcp-call-tool-result) :ret ::specs/tool-result-object)
 (register-fdef! sdk/approve-all :args (s/cat :request map? :invocation map?) :ret map?)

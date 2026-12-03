@@ -3,6 +3,20 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+### Changed (v2.0.6 sync)
+- Target [Microsoft Copilot SDK 2.0.6](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.6)
+  with engine `1.0.119` and protocol `4`; use its matching runtime classifier.
+  The source comparison is pinned to [the released snapshot](https://github.com/microsoft/copilot-sdk/commit/6308e8a72a6e7db7dc7ab87e87fd12097d8519f6).
+- Disable discovered user and plugin hooks at create or resume with
+  `[:hooks :enable-host-hooks?]`, without disabling application callbacks,
+  explicit hook directories or managed-policy hooks.
+- Subscribe with `extension-host-state-events`, then opt in with
+  `set-extension-host-state-notifications!`. Each bounded channel receives
+  changed session IDs in order and has independent cleanup.
+- Preserve shell permission `:read-only` metadata and opaque response-format
+  JSON on live and historical events. Regenerate the release schemas without
+  adding stable APIs for experimental feedback or workflow events.
+
 ### Added (experimental v2.0.4 APIs)
 - `copilot.sdk/set-tools!` replaces the tools this client supplies to an open
   session. It does not change the allowlist or permission policy.

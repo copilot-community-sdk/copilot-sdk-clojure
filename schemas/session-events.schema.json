@@ -6652,6 +6652,11 @@
     "CompactionCompleteData": {
       "type": "object",
       "properties": {
+        "reasoningPruned": {
+          "type": "boolean",
+          "description": "Reasoning in the retained tail was generated against the replaced prefix.",
+          "visibility": "internal"
+        },
         "success": {
           "type": "boolean",
           "description": "Whether compaction completed successfully"
@@ -9108,6 +9113,107 @@
       "additionalProperties": false,
       "description": "Session event \"external_tool.requested\". External tool invocation request for client-side tool execution",
       "title": "ExternalToolRequestedEvent"
+    },
+    "FeedbackNudgeData": {
+      "type": "object",
+      "properties": {
+        "frustratedMessageCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "User messages the sentiment judge classified as frustrated with high confidence."
+        },
+        "modelSwitchCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "User-initiated model switches after the first frustrated message."
+        },
+        "abortCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "User aborts after the first frustrated message."
+        },
+        "failedTaskCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Failed or abandoned task outcomes after the first frustrated message."
+        }
+      },
+      "required": [
+        "frustratedMessageCount",
+        "modelSwitchCount",
+        "abortCount",
+        "failedTaskCount"
+      ],
+      "additionalProperties": false,
+      "description": "Live-only suggestion that the host invite the user to share the session as feedback, emitted at most once per session when online-eval signals show the user is clearly frustrated. The runtime also caps it per user across sessions and hosts (once every 30 days, 7 for staff), so hosts can show it as received.",
+      "title": "FeedbackNudgeData",
+      "stability": "experimental"
+    },
+    "FeedbackNudgeEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.feedback_nudge",
+          "description": "Type discriminator. Always \"session.feedback_nudge\"."
+        },
+        "data": {
+          "$ref": "#/definitions/FeedbackNudgeData",
+          "description": "Live-only suggestion that the host invite the user to share the session as feedback, emitted at most once per session when online-eval signals show the user is clearly frustrated. The runtime also caps it per user across sessions and hosts (once every 30 days, 7 for staff), so hosts can show it as received."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.feedback_nudge\". Live-only suggestion that the host invite the user to share the session as feedback, emitted at most once per session when online-eval signals show the user is clearly frustrated. The runtime also caps it per user across sessions and hosts (once every 30 days, 7 for staff), so hosts can show it as received.",
+      "title": "FeedbackNudgeEvent",
+      "stability": "experimental"
     },
     "FusionAttribution": {
       "type": "object",
@@ -17935,6 +18041,10 @@
           "type": "string",
           "description": "Optional warning message about risks of running this command"
         },
+        "readOnly": {
+          "type": "boolean",
+          "description": "True when the runtime would have run the command without asking because the only work still needing approval is read-only: every listed command is read-only. The full command can also do things existing approvals already cover, such as running an approved command, which may have side effects, so this does not mean the whole command is side-effect-free. The runtime asks the permission handler instead so the host can apply its own policy, for example approving without a prompt. Distinct from the per-command readOnly of a shell permission request."
+        },
         "assistedApproval": {
           "$ref": "#/definitions/PermissionAssistedApproval",
           "description": "Assisted-approval judge information for this request; present only in assisted mode.",
@@ -18497,6 +18607,10 @@
             "description": "A declared phase shown in a workflow permission prompt."
           },
           "description": "Declared workflow phases"
+        },
+        "args": {
+          "description": "Validated arguments supplied to the workflow run; omitted when none were supplied",
+          "x-opaque-json": true
         },
         "maxConcurrentSubagents": {
           "type": "integer",
@@ -19641,6 +19755,10 @@
           "type": "string",
           "description": "Optional warning message about risks of running this command"
         },
+        "readOnly": {
+          "type": "boolean",
+          "description": "True when the runtime would have run the request without asking because the only work still needing approval is read-only. The full command can also do things existing approvals already cover, such as running an approved command, which may have side effects, so this does not mean the whole command is side-effect-free. The runtime asks the permission handler instead so the host can apply its own policy, for example approving without a prompt. Such a request has canOfferSessionApproval false, and the runtime treats a session, location or permanent approval of it as approve-once. Unlike the per-command readOnly in commands, this is the runtime's verdict for the request."
+        },
         "requestSandboxBypass": {
           "type": "boolean",
           "description": "True when the tool is asking to run this command outside the sandbox, either because the command detaches and cannot be sandboxed at all, or because a sandboxed run looked blocked (host opted in via sandbox.allowBypass). The model cannot ask for this; only the tool raises it. This is a request, not a grant: the command runs unsandboxed only if the user approves this permission request. Hosts should highlight the elevated risk in the approval UI."
@@ -19805,6 +19923,10 @@
             "description": "A declared phase shown in a workflow permission prompt."
           },
           "description": "Declared workflow phases"
+        },
+        "args": {
+          "description": "Validated arguments supplied to the workflow run; omitted when none were supplied",
+          "x-opaque-json": true
         },
         "maxConcurrentSubagents": {
           "type": "integer",
@@ -20910,6 +21032,71 @@
           "description": "Subsystems that announced a history rewrite before this call, for example compaction or truncation",
           "visibility": "internal"
         },
+        "excessTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Tokens the provider re-processed that the previous request had cached and this request still sent: the frontier capped at this prompt, less the tokens that survived",
+          "visibility": "internal"
+        },
+        "rewriteIndexLowerBound": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Every conversation message before this index is unchanged; equals rewriteMessageIndex when the rewrite position is exact",
+          "visibility": "internal"
+        },
+        "rewriteIndexExact": {
+          "type": "boolean",
+          "description": "Whether rewriteMessageIndex is the exact first rewritten message rather than an upper bound",
+          "visibility": "internal"
+        },
+        "rewriteRole": {
+          "type": "string",
+          "description": "Role of the first rewritten message, when its position is exact",
+          "visibility": "internal"
+        },
+        "rewritePartKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Part kinds of the first rewritten message, for example text, image, or tool_call",
+          "visibility": "internal"
+        },
+        "rewritePreviousPartKinds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Part kinds the first rewritten message had in the previous request",
+          "visibility": "internal"
+        },
+        "rewriteChangedFields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Field groups of the first rewritten message that changed: role, content, tool_calls, reasoning, or other",
+          "visibility": "internal"
+        },
+        "rewriteIsInsertion": {
+          "type": "boolean",
+          "description": "Whether the rewrite inserted a message in front of the previous one rather than editing it",
+          "visibility": "internal"
+        },
+        "rewriteTokenOffset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Estimated prompt tokens before the earliest possible rewrite position",
+          "visibility": "internal"
+        },
+        "rewriteExplainsShortfall": {
+          "type": "boolean",
+          "description": "Whether the surviving cached tokens reach at least half of rewriteTokenOffset; false means the cache was lost before the rewrite point",
+          "visibility": "internal"
+        },
         "agentName": {
           "type": "string",
           "description": "Name of the sub-agent whose conversation broke, stamped by the parent bridge",
@@ -21998,6 +22185,22 @@
       "additionalProperties": false,
       "description": "Original request-level and effective conversation reasoning effort for a provider history boundary; the historical type name is retained for compatibility",
       "title": "ResponsesReasoning"
+    },
+    "ResponsesTextFormat": {
+      "type": "object",
+      "properties": {
+        "initialFormat": {
+          "description": "Original request-level output format, retained while replaying this conversation prefix",
+          "x-opaque-json": true
+        },
+        "format": {
+          "description": "Effective output format selected before this message, independent of the request-level format",
+          "x-opaque-json": true
+        }
+      },
+      "additionalProperties": false,
+      "description": "Original request-level and effective output format for a provider history boundary, in the session.send responseFormat shape; an absent format is plain text",
+      "title": "ResponsesTextFormat"
     },
     "ResumeData": {
       "type": "object",
@@ -24109,6 +24312,10 @@
         {
           "$ref": "#/definitions/AutoTierRecommendationEvent",
           "description": "Session event \"session.auto_tier_recommendation\". Live-only Auto preference recommendation from Copilot API after a successful Auto model call."
+        },
+        {
+          "$ref": "#/definitions/FeedbackNudgeEvent",
+          "description": "Session event \"session.feedback_nudge\". Live-only suggestion that the host invite the user to share the session as feedback, emitted at most once per session when online-eval signals show the user is clearly frustrated. The runtime also caps it per user across sessions and hosts (once every 30 days, 7 for staff), so hosts can show it as received."
         },
         {
           "$ref": "#/definitions/AutoTierSwitchFailedEvent",
@@ -27559,6 +27766,11 @@
         "responsesReasoning": {
           "$ref": "#/definitions/ResponsesReasoning",
           "description": "Provider reasoning settings anchored before this model-facing message for cache-stable replay; the historical responsesReasoning name is retained for compatibility"
+        },
+        "responsesTextFormat": {
+          "$ref": "#/definitions/ResponsesTextFormat",
+          "description": "Provider output format anchored before this model-facing message for cache-stable replay",
+          "x-copilot-sdk-append-last": true
         }
       },
       "required": [
@@ -31545,6 +31757,11 @@
         "responsesReasoning": {
           "$ref": "#/definitions/ResponsesReasoning",
           "description": "Provider reasoning settings anchored before this model-facing message for cache-stable replay; the historical responsesReasoning name is retained for compatibility"
+        },
+        "responsesTextFormat": {
+          "$ref": "#/definitions/ResponsesTextFormat",
+          "description": "Provider output format anchored before this model-facing message for cache-stable replay",
+          "x-copilot-sdk-append-last": true
         },
         "messageId": {
           "type": "string",

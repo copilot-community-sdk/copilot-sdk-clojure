@@ -316,6 +316,7 @@
    :git {:enable-host-git-operations? ["enableHostGitOperations" bool]}
    :skills {:directories ["directories" strings] :disabled-skills ["disabledSkills" strings] :enabled? ["enabled" bool]}
    :hooks {:directories ["directories" strings] :enable-repository-hooks? ["enableRepositoryHooks" bool]
+           :enable-host-hooks? ["enableHostHooks" bool]
            :handlers ["hasHandlers" has-hooks?]}
    :plugins {:directories ["directories" strings]}
    :mcp {:oauth-token-storage ["oauthTokenStorage" storage] :auth-client-id-metadata-url ["authClientIdMetadataUrl" text]

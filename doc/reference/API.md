@@ -321,6 +321,7 @@ the middle column. Querying state does not wait for that state to change.
 | `(ping client)` or `(ping client message)` | The runtime replies to the control request; no model runs. | Response fields include `:message`, `:timestamp`, and `:protocol-version` when reported. |
 | `(auth-status client)` | The runtime reports its current authentication state; it does not sign in. | Status map, including `:authenticated?` when reported. |
 | `(list-models client)` | A cached list is available or the shared lookup finishes. | Vector of models. Each caller gets a separate channel; closing it does not cancel other callers. Successful lookups are cached per client. New calls fail once shutdown starts. |
+| `(set-extension-host-state-notifications! client enabled?)` | The runtime acknowledges the boolean notification setting. | `nil`. Subscribe with `extension-host-state-events` before enabling. Other application callbacks are unchanged. |
 | `(list-sessions client)` or `(list-sessions client filters)` | The runtime returns its current listing. | Vector of metadata. Optional string filters: `:cwd`, `:git-root`, `:repository`, `:branch`. |
 | `(last-session-id client)` | The runtime answers the lookup. | Most recently updated session ID, or `nil`. |
 | `(session-metadata client id)` | The runtime answers for this ID. | Metadata or `nil` if absent. Pass a nonblank ID string, not a handle. An invalid ID fails only this lookup. `:start-time` and `:modified-time` are `java.time.Instant` values. |
@@ -529,7 +530,7 @@ the saved conversation.
 | `:permissions` | `:on-request` takes a request and invocation context. | Omitting a handler does **not** mean approve. |
 | `:github` | Session `:token` or `:token-provider`; `:capi` options include `:enabled?` and `:auto-tier`. | No provider callback unless registered. Do not specify both session token forms. |
 | `:interaction` | `:commands` vector and callbacks for user input, elicitation, shell authentication, plan exit, or automatic mode changes. Boolean `:auto-mode-recovery?` requests recovery of an active request. | No implicit user decision. Recovery is not requested by default. Re-register callbacks after detach. |
-| `:hooks` | `:handlers` map, `:directories` vector, `:enable-repository-hooks?` boolean. | Application callbacks and executable repository hooks are separate; repository hooks default off in `:empty`. |
+| `:hooks` | `:handlers` map, `:directories` vector, `:enable-repository-hooks?` and `:enable-host-hooks?` booleans. | Repository hooks default off in `:empty`. Host-discovered user/plugin hooks default on; disabling them does not disable application callbacks or managed-policy hooks. |
 | `:mcp` | `:servers` map keyed by server name strings, `:disabled-servers` vector, `:on-auth-request` callback. | Stdio MCP servers execute a command; HTTP/SSE servers contact an endpoint. Only configure trusted servers. No MCP server is needed to load the SDK. |
 | `:agents` | `:definitions` vector with `:name` and `:prompt`, `:selected`, and discovery directories. | Do not infer tool permissions from a custom agent's name. |
 | `:system-message` | Map with `:mode` `:append`, `:replace`, or `:customize`; `:replace` requires `:content`. | `:empty` removes the environment-context prompt section by default. |
@@ -805,6 +806,13 @@ still-live request. Hook-resolved requests and replay checkpoints do not invoke 
 handler; cancellation suppresses stale replies. No absent handler grants
 permission.
 
+Shell permission requests and their command prompts can include `:read-only`.
+When true, only the work that still needs approval is read-only. The full
+command can still have side effects from work already approved. This is not
+a permission grant; the handler still decides. Absence and explicit `false`
+remain distinct. For these requests the runtime limits a scoped approval to
+one execution.
+
 To return an MCP tool result from a Clojure handler, use the pure function
 `copilot/mcp-tool-result`. Supply a `:content` vector with string block types
 `"text"`, `"image"`, or `"resource"` and an optional `:is-error?` flag. Text
@@ -955,12 +963,20 @@ again. MCP OAuth does not authenticate the Clojure-to-Rust connection.
 
 ```clojure
 (def hook-options
-  {:hooks {:handlers
+  {:hooks {:enable-host-hooks? false
+           :handlers
            {:on-user-prompt-transformed
             (fn [{:keys [transformed-prompt]} _invocation]
               (when (string? transformed-prompt)
                 {:modified-transformed-prompt (str transformed-prompt "\nUse plain language.")}))}}})
 ```
+
+Set `:enable-host-hooks? false` on create or resume to stop discovered user
+and plugin hooks, including their startup prompts and hooks in discovered
+custom agents. Managed-policy hooks, required plugins, explicit hook and
+agent directories, repository hooks, and `:handlers` stay active.
+Omission keeps the runtime default of true; `nil` is invalid.
+This option does not add a live options-update API.
 
 Register `(fn [input invocation] ...)` on each create or resume. The
 invocation contains the registered `:session-id`; the input's `:session-id`
@@ -1257,6 +1273,41 @@ for each local open/close/delete. Do not use the arrival of one as evidence
 that an operation completed. Use the operation's own result and query
 `session-metadata` or `list-sessions` for current runtime state.
 
+### Extension-state notifications
+
+```clojure
+(require '[clojure.core.async :as a]
+         '[copilot.sdk :as copilot])
+
+(defn print-extension-change [client]
+  (let [changes (copilot/extension-host-state-events client)]
+    (try
+      (copilot/await!! (copilot/set-extension-host-state-notifications! client true))
+      (let [[value port] (a/alts!! [changes (a/timeout 10000)])]
+        (when-not (= port changes)
+          (throw (ex-info "Timed out waiting for extension state" {})))
+        (when-let [error (:error value)] (throw error))
+        (when (nil? value) (throw (ex-info "Extension-state subscription closed" {})))
+        (println "Extension state changed:" value))
+      (finally (a/close! changes)))))
+```
+
+This client-wide channel carries session ID strings, not event maps or an
+extension inventory. It receives changes only after subscription; subscribing
+does not enable runtime notifications. Only the original runtime controller
+can enable them. The native Clojure client owns that connection.
+
+Each subscription preserves arrival order and buffers 64 IDs. Overflow or
+client closure ends the channel with `{:error exception}`, as for other event
+subscriptions. Consume on an application-owned thread when your work blocks.
+Closing one subscription does not affect the others. Setting notifications
+to false preserves subscriptions and already received notifications; it
+does not cancel queued deliveries. Client shutdown closes all subscriptions.
+See the credential-free [extension-events example](../../examples/extension_events.clj)
+for create, enable, disable, and cleanup in one scope.
+
+### Historical event values
+
 The default `history` view, like a live session event, uses a keyword `:type`
 and leaves the envelope's `:timestamp` as an ISO string. If an event was
 copied from another session, optional `:occurred-at` is the time it happened;
@@ -1267,6 +1318,15 @@ If coercion fails, the SDK retains the original data and normalizes the type.
 For archival or inspection use `(copilot/await!! (copilot/history session :raw))`: this returns
 the original JSON values, with string keys, timestamp strings, explicit nulls
 as `nil`, and exact integers. These are decoded values, not the original bytes.
+
+User messages and system notifications can include `:responses-text-format`
+in their data. Its `:format` and `:initial-format` values are opaque JSON:
+nested application keys retain their original spelling in both live events
+and history. An omitted value is different from explicit JSON null (`nil`).
+For usage events, an absent `:cache-read-tokens` does not mean the provider
+reported zero. Session errors can include `"empty_turn"` or
+`"static_context_blocked"` in `:error-code`; inspect the code rather than
+parsing the message.
 
 ## Historical reference links
 

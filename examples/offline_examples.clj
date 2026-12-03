@@ -153,6 +153,8 @@
                   :output [(str "Assistant: " rainbow) (str "Assistant: " rainbow-follow-up)]}
     "commands" {:run command-host/run}
     "elicitation-url" {:run command-host/run-url}
+    "extension-events" {:model no-model :requests 0
+                        :output [#"Opened session: .+" #"Extension state changed: .+"]}
     "file-attachments" {:model manifest-model :requests 2
                         :output ["Tool read_attachment: sample-deps.edn" "Assistant: org.clojure/data.json"]}
     "file-selection" {:model attachment-model :requests 1 :output ["Assistant: Lemon thyme."]}

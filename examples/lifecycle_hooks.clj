@@ -40,7 +40,7 @@
   (copilot/with-client [client client-options]
     (copilot/with-session [session client {:tools {:available-tools ["builtin:task"]}
                                            :agents {:included-builtin-agents [] :definitions [reader]}
-                                           :hooks {:handlers handlers}}]
+                                           :hooks {:enable-host-hooks? false :handlers handlers}}]
       (let [prompt "Call the reader agent once with the task tool. Use its note to answer: Why do bridges have expansion joints?"]
         (say "You:" prompt)
         (say "Assistant:" (h/query!! session prompt))))))

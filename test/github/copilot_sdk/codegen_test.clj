@@ -835,6 +835,15 @@
                           :blocks [invalid]}))
           (pr-str invalid)))))
 
+(deftest generated-response-format-validates-recursive-json
+  (doseq [field [:format :initial-format]]
+    (doseq [value [nil false "" [] {:Mixed_Case [42 {:vendor/Key nil}]}]]
+      (is (s/valid? ::gen/responses-text-format {field value})))
+    (doseq [value [1/2 ##NaN {:nested #{1}} [(Object.)]]]
+      (is (not (s/valid? ::gen/responses-text-format {field value})))))
+  (is (s/valid? ::gen/responses-text-format {}))
+  (is (not (s/valid? ::gen/responses-text-format nil))))
+
 (deftest opaque-json-specs-are-stack-safe
   (let [depth 20000
         nested-json (reduce (fn [value _] [value]) nil (range depth))

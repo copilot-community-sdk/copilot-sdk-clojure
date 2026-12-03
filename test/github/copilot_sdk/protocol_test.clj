@@ -69,6 +69,23 @@
     (is (= (:result completed)
            {:response (get-in live [:params :event]) :completion-event-id "fence"}))))
 
+(deftest response-format-json-is-opaque-in-live-and-historical-events
+  (doseq [event-type ["user.message" "system.notification"]
+          formats [{} {:format nil} {:initialFormat false}
+                   {:format {:jsonSchema {:properties {:Mixed_Case {:type "string"}}
+                                          :required ["Mixed_Case"]}}
+                    :initialFormat [{:Vendor/keep_Name [nil false 42]}]}]]
+    (let [event {:type event-type :data {:responsesTextFormat formats}}
+          live (get-in (#'protocol/normalize-incoming {:method "session.event" :params {:event event}})
+                       [:params :event])
+          historical (get-in (#'protocol/normalize-incoming {:id 1 :result {:events [event]}})
+                             [:result :events 0])
+          expected (cond-> formats
+                     (contains? formats :initialFormat)
+                     (-> (dissoc :initialFormat) (assoc :initial-format (:initialFormat formats))))]
+      (is (= (:data live) {:responses-text-format expected}))
+      (is (= historical live)))))
+
 (deftest test-read-loop-stops-on-eof
   (testing "EOF stops read loop and fails pending requests"
     (let [state-atom (atom {:connection (protocol/initial-connection-state)})

@@ -72,11 +72,12 @@ consume account usage.
 | [ask-user-failure](ask_user_failure.clj) | Skip the question by throwing from the callback; the turn still finishes. |
 | [elicitation-provider](elicitation_provider.clj) | Fill only the application's own form; decline other forms and URL requests. No account needed. |
 | [metadata-api](metadata_api.clj) | Read the runtime status and session metadata, then delete a session. No account needed. |
+| [extension-events](extension_events.clj) | Subscribe before enabling extension-state notifications, then disable and close the subscription. No account needed. |
 | [model-switch](model_switch.clj) | `set-model!` changes the model during a conversation; the history stays. |
 | [reasoning-effort](reasoning_effort.clj) | Select a reasoning effort that `list-models` reports for a model. |
 | [infinite-sessions](infinite_sessions.clj) | Configure automatic context compaction. A short conversation does not trigger it. |
 | [config-skill-output](config_skill_output.clj) | Install a disabled skill, and save a large tool result to a file. |
-| [lifecycle-hooks](lifecycle_hooks.clj) | Hooks add context to the prompt and a subagent, and report tool, agent and session events. |
+| [lifecycle-hooks](lifecycle_hooks.clj) | Application hooks add context and report events while host-discovered user and plugin hooks are disabled. |
 | [multi-agent](multi_agent.clj) | Start three research turns before waiting for any, then pass the findings to an analyst and a writer. |
 | [manual-tool-resume](manual_tool_resume.clj) | Finish one tool call across three clients by saving and answering the pending request IDs. |
 

@@ -2771,6 +2771,83 @@
             (is (= (set (repeatedly 3 #(take! observed))) #{[:old "close"] [:old "before"] [:fresh "new"]}))
             (is (empty? @decisions))))))))
 
+(deftest extension-notifications-have-explicit-acknowledged-enablement
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [events (sdk/extension-host-state-events c)
+            enable (sdk/set-extension-host-state-notifications! c true)
+            request (next!)]
+        (is (= (select-keys request [:method :params])
+               {:method "host.callbacks.registerApplication" :params {:extensionHostStateChanged true}}))
+        (is (nil? (a/poll! enable)))
+        (reply! request nil)
+        (is (= (bounded (future (a/<!! enable))) {:ok nil}))
+        (send! {:method "runtimeHost.extensionHostStateChanged" :params {:sessionId "before-disable"}})
+        (let [disable (sdk/set-extension-host-state-notifications! c false)
+              request (next!)]
+          (is (= (:params request) {:extensionHostStateChanged false}))
+          (reply! request nil)
+          (is (= (bounded (future (a/<!! disable))) {:ok nil})))
+        (is (= (bounded (future (a/<!! events))) "before-disable"))
+        (is (= (-> (bounded (future (a/<!! (client/set-extension-host-state-notifications! c nil))))
+                   :error ex-data :path)
+               [:enabled?]))
+        (let [rejected (sdk/set-extension-host-state-notifications! c true)
+              request (next!)]
+          (send! {:id (:id request) :error {:code -32603 :message "not the controller"}})
+          (is (= (-> (bounded (future (a/<!! rejected))) :error ex-message) "not the controller")))
+        (sdk/force-close!! c)
+        (is (instance? clojure.lang.ExceptionInfo (:error (bounded (future (a/<!! events))))))
+        (is (nil? (bounded (future (a/<!! events)))))))))
+
+(deftest extension-subscribers-have-bounded-ordered-receipt-scopes
+  (with-runtime {}
+    (fn [c send! next! _]
+      (let [earlier (sdk/extension-host-state-events c)
+            emit! #(send! {:method "runtimeHost.extensionHostStateChanged" :params {:sessionId %}})
+            later (locking (.-extensionStates c)
+                    (dotimes [i 67] (emit! (str i)))
+                    (send! {:id "reader-fence" :method "unknown" :params {}})
+                    (is (= (:id (next!)) "reader-fence"))
+                    (sdk/extension-host-state-events c))]
+        (emit! "new")
+        (is (= (bounded (future (a/<!! later))) "new"))
+        (let [buffered (bounded (future (a/<!! (a/into [] earlier))))]
+          (is (= (pop buffered) (mapv str (range 64))))
+          (is (= (-> (peek buffered) :error ex-data) {:type :subscription-overflow :event "64"})))
+        (a/close! later)
+        (emit! "after-unsubscribe")
+        (send! {:id "reader-fence-2" :method "unknown" :params {}})
+        (is (= (:id (next!)) "reader-fence-2"))
+        (is (nil? (bounded (future (a/<!! later)))))))))
+
+(deftest shell-read-only-metadata-reaches-callbacks-and-history
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [observed (a/chan 1)
+            opening (try-open c {:session-id "s"
+                                  :permissions {:on-request (fn [request ctx]
+                                                               (a/offer! observed [request (:prompt-request ctx)])
+                                                               {:kind :reject})}})
+            _ (reply! (next!) {:sessionId "s"})
+            session (bounded opening)]
+        (doseq [flag [::absent false true]]
+          (let [id (str flag)
+                request (cond-> {:kind "shell"} (not= flag ::absent) (assoc :readOnly flag))
+                prompt (assoc request :kind "commands")
+                event {:id id :type "permission.requested"
+                       :data {:requestId id :permissionRequest request :promptRequest prompt}}
+                expected #(cond-> {:kind %} (not= flag ::absent) (assoc :read-only flag))]
+            (send! {:method "session.event" :params {:sessionId "s" :event event}})
+            (is (= (bounded (future (a/<!! observed))) [(expected "shell") (expected "commands")]))
+            (let [answer (next!)]
+              (is (= (:params answer) {:sessionId "s" :requestId id :result {:kind "reject"}}))
+              (reply! answer {:success true}))
+            (let [history (sdk/history session)]
+              (reply! (next!) {:events [event]})
+              (is (= (get-in (bounded (future (a/<!! history))) [:ok 0 :data :permission-request])
+                     (expected "shell"))))))))))
+
 (deftest lifecycle-subscribers-start-at-frame-arrival
   (with-runtime {}
     (fn [c send! next! _]
