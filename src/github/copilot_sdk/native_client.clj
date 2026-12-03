@@ -26,7 +26,7 @@
 (declare close-client! close-session! client-connection)
 (declare ^:private finish-input!)
 
-(deftype Client [connection options callbacks reverseOwner discovery lifecycle sessions heldEvents closeHost]
+(deftype Client [connection options callbacks reverseOwner discovery lifecycle extensionStates sessions heldEvents closeHost]
   AutoCloseable
   (close [this] (close-client! this)))
 
@@ -275,6 +275,10 @@
               (log/warn "Ignoring invalid session lifecycle notification"))
             (catch java.time.DateTimeException _
               (log/warn "Ignoring invalid session lifecycle timestamp")))
+          "runtimeHost.extensionHostStateChanged"
+          (if (spec/valid? ::specs/session-id (:session-id params))
+            (turn/publish! (.-extensionStates client) (:session-id params) nil cursor)
+            (log/warn "Ignoring invalid extension-state notification"))
           "session.event"
           (when-let [^Session s captured]
             (try
@@ -360,6 +364,7 @@
             sessions (atom {})
             held (atom {:serial 0 :windows (sorted-set) :events [] :bytes 0})
             lifecycle (turn/new-state)
+            extension-states (turn/new-state)
             prepare (fn [{:keys [method params] :as notification}]
                       (case method
                         "session.event" (capture-event! sessions held notification)
@@ -367,6 +372,8 @@
                                               (when (= "session.deleted" (:type params))
                                                 (deleted! held sessions (:session-id params)))
                                               (assoc notification ::turn-cursor cursor))
+                        "runtimeHost.extensionHostStateChanged"
+                        (assoc notification ::turn-cursor (turn/admission-cursor extension-states))
                         notification))
             conn (rpc/connect in out (atom {:connection (rpc/initial-connection-state)
                                             :options {:prepare-notification prepare}}))
@@ -391,7 +398,8 @@
         (when fs-params
           (when-not (true? (:success (rpc/send-request! conn "sessionFs.setProvider" fs-params 10000)))
             (throw (ex-info "Runtime did not register the session filesystem" {:type :session-fs-rejected}))))
-        (let [client (Client. conn (select-keys opts [:mode :base-directory]) owner reverse-owner discover lifecycle sessions held close-host)]
+        (let [client (Client. conn (select-keys opts [:mode :base-directory]) owner reverse-owner discover
+                             lifecycle extension-states sessions held close-host)]
           (route! client)
           client))
       (catch Throwable t
@@ -522,7 +530,8 @@
             ;; The opening thread still owns rollback and its completion.
             (when (= status :opening) (swap! sessions assoc id done))
             (retire-session! s false true cause))))
-      (turn/close! (.-lifecycle client) cause))))
+      (turn/close! (.-lifecycle client) cause)
+      (turn/close! (.-extensionStates client) cause))))
 
 (defn- unregister! [s]
   (retire-session! s false))
@@ -696,6 +705,7 @@
     ;; A failed detach may need the retained provider right up to runtime.shutdown.
     (for [[_ s _] entries :when (session? s)] #(unregister! s))
     [#(turn/close! (.-lifecycle client) (ex-info "Client closed" {:type :client-closed}))
+     #(turn/close! (.-extensionStates client) (ex-info "Client closed" {:type :client-closed}))
      #(reverse/close! (.-reverseOwner client))
      #(callbacks/close! (.-callbacks client))
      #(release-connection! (.-connection client))
@@ -1400,6 +1410,20 @@
       (discovery/models (.-discovery c)))
     (catch clojure.lang.ExceptionInfo e (a/go {:error e}))))
 (defn lifecycle-events [^Client c] (client-connection c) (turn/subscribe (.-lifecycle c)))
+
+(defn extension-host-state-events [^Client c]
+  (client-connection c)
+  (turn/subscribe (.-extensionStates c)))
+
+(defn set-extension-host-state-notifications! [c enabled?]
+  (let [method "host.callbacks.registerApplication"]
+    (operation method
+               #(do
+                  (when-not (boolean? enabled?)
+                    (throw (ex-info "Extension-state notifications require a boolean" {:path [:enabled?]})))
+                  (rpc/send-request-with-timeout (client-connection c) method
+                                                {:extension-host-state-changed enabled?} 10000))
+               (constantly nil))))
 
 (defn- result-value [outcome]
   (cond

@@ -96,6 +96,17 @@
     :copilot.sdk.instrument/result-channel
     :fn
     nil)},
+  copilot.sdk/extension-host-state-events
+  {:kind :fn,
+   :arglists ([client]),
+   :fdef
+   (clojure.spec.alpha/fspec
+    :args
+    (clojure.spec.alpha/cat :client :copilot.sdk.instrument/client)
+    :ret
+    :copilot.sdk.instrument/result-channel
+    :fn
+    nil)},
   copilot.sdk/force-close!!
   {:kind :fn,
    :arglists ([client]),
@@ -338,6 +349,21 @@
      :copilot.sdk.instrument/client
      :id
      :copilot.sdk.instrument/session-id)
+    :ret
+    :copilot.sdk.instrument/result-channel
+    :fn
+    nil)},
+  copilot.sdk/set-extension-host-state-notifications!
+  {:kind :fn,
+   :arglists ([client enabled?]),
+   :fdef
+   (clojure.spec.alpha/fspec
+    :args
+    (clojure.spec.alpha/cat
+     :client
+     :copilot.sdk.instrument/client
+     :enabled?
+     clojure.core/boolean?)
     :ret
     :copilot.sdk.instrument/result-channel
     :fn

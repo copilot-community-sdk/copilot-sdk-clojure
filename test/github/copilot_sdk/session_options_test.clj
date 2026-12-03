@@ -93,6 +93,18 @@
                           [{:mcp {:servers {"s" {:type :sse :url "u" :defer-tools :always}}}} [:mcp :servers "s" :defer-tools]]]]
         (is (= (error-path #(build bad)) path))))))
 
+(deftest host-hooks-are-an-optional-open-setting
+  (doseq [resume? [false true] mode [coding isolated]]
+    (let [build #(wire (open-params resume? mode (merge no-tools %)))]
+      (is (not (contains? (get (build {}) "hooks") "enableHostHooks")))
+      (doseq [enabled? [false true]]
+        (let [opts {:hooks {:enable-host-hooks? enabled?}}]
+          (is (= (get-in (build opts) ["hooks" "enableHostHooks"]) enabled?))
+          (is (not (contains? (get (options/open-options-patch mode opts) "hooks") "enableHostHooks")))))
+      (doseq [bad [nil "" [] {} "false" 0]]
+        (is (= (error-path #(build {:hooks {:enable-host-hooks? bad}}))
+               [:hooks :enable-host-hooks?]))))))
+
 (deftest logical-model-turn-limits
   (let [agent {:name "review" :prompt "Review the change."}
         opts {:execution {:max-tool-turns 0}

@@ -94,6 +94,23 @@
   [client]
   (client/lifecycle-events client))
 
+(defn extension-host-state-events
+  "Subscribe to changed session IDs on this client's owned runtime.
+  Subscribe before enabling notifications. Subscription alone does not enable
+  them. Each channel buffers 64 IDs in arrival order; overflow or client close
+  ends it with {:error ExceptionInfo}. Close the channel to unsubscribe.
+  Consume with <!! on a thread you own for blocking application work."
+  [client]
+  (client/extension-host-state-events client))
+
+(defn set-extension-host-state-notifications!
+  "Enable or disable extension-state notifications on this owned runtime.
+  Return a result channel that settles when the runtime acknowledges the change.
+  Other application callbacks are unchanged. Disabling does not unsubscribe
+  channels or discard notifications already received."
+  [client enabled?]
+  (client/set-extension-host-state-notifications! client enabled?))
+
 (defn respond!!
   "Settle a pending :tool or :permission request. Pass :request-id and
   :result (or :error for a failed tool). After submission, wait for the

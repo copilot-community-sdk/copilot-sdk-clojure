@@ -1,0 +1,59 @@
+{:baseline "native_2_0_4_delta.edn"
+ :tag "v2.0.6" :snapshot-tag "sdk-snapshot/v2.0.6" :commit "6308e8a72a6e7db7dc7ab87e87fd12097d8519f6"
+ :release {"sdkVersion" "2.0.6" "sourceSha" "ca4468e65999b5ba17e1fb51638cc58bdc46ed68"
+           "runtimeVersion" "1.0.119" "channel" "latest" "promotion" true}
+ :schema-archive {:asset "github-copilot-1.0.119-linux-x64.tgz"
+                  :sha256 "99641ec7c1c07e4754c0b66059c7610ee79020edc8ccdb30835f42678ddad97b"
+                  :manifest "https://github.com/github/copilot-cli/releases/download/v1.0.119/SHA256SUMS.txt"}
+ :protocol 4
+ :event-source-blob "ceed558ef0d13ab8a8bc6981f3d14ea7b5bb4d2c"
+ :added-root-types {:generated-only #{RemoteGetFrontendUrlRequest RemoteGetFrontendUrlResult}}
+ :added-methods {CopilotClient {onExtensionHostStateChanged :stable setExtensionHostStateNotificationsEnabled :stable}}
+ :added-option-fields {SessionHookOptions {enableHostHooks :stable}}
+ :added-event-variants {:experimental #{FeedbackNudgeEvent}}
+ :added-event-fields
+ {CompactionCompleteData {reasoningPruned :internal}
+  UserMessageData {responsesTextFormat :stable}
+  SystemNotificationData {responsesTextFormat :stable}
+  PermissionRequestShell {readOnly :stable}
+  PermissionPromptRequestCommands {readOnly :stable}
+  PermissionRequestWorkflow {args :experimental}
+  PermissionPromptRequestWorkflow {args :experimental}}
+ :added-event-types {FeedbackNudgeEvent :experimental FeedbackNudgeData :experimental ResponsesTextFormat :stable}
+ :contracts
+ {:hooks {:node [SessionHookOptions/enableHostHooks] :wire ["hooks" "enableHostHooks"]
+          :local [:hooks :enable-host-hooks?] :builders [create-params resume-params]
+          :proof [session-options-test/host-hooks-are-an-optional-open-setting]}
+  :notifications {:node [CopilotClient/onExtensionHostStateChanged CopilotClient/setExtensionHostStateNotificationsEnabled]
+                  :wire ["runtimeHost.extensionHostStateChanged" "host.callbacks.registerApplication"]
+                  :local [copilot.sdk/extension-host-state-events copilot.sdk/set-extension-host-state-notifications!]
+                  :proof [native-cloud-test/extension-notifications-have-explicit-acknowledged-enablement
+                          native-cloud-test/extension-subscribers-have-bounded-ordered-receipt-scopes
+                          native-offline-test/native-extension-notifications-stay-with-their-owner]
+                  :native-example extension-events}
+  :admission {:node "ffiRuntimeHost.ts#FfiRuntimeHost.start"
+              :c-symbol "copilot_runtime_owned_host_connection_admit"
+              :local github.copilot-sdk.native-host/host-transport
+              :proof [native-host-test/owned-controller-admission-precedes-use-and-rolls-back-on-refusal]}
+  :opaque-format {:node [UserMessageData/responsesTextFormat SystemNotificationData/responsesTextFormat]
+                  :wire ["responsesTextFormat" "format" "initialFormat"]
+                  :proof [protocol-test/response-format-json-is-opaque-in-live-and-historical-events
+                          codegen-test/generated-response-format-validates-recursive-json]}
+  :permissions {:node [PermissionRequestShell/readOnly PermissionPromptRequestCommands/readOnly]
+                :local :read-only :proof [native-cloud-test/shell-read-only-metadata-reaches-callbacks-and-history]}}
+ :behavior
+ {:hooks "An optional non-null boolean on create and resume, without a new default or post-open patch. False disables user/plugin hooks, not managed policy, required plugins, explicit hook/agent directories, repository hooks or SDK callbacks. The live update path is experimental raw RPC, not a new high-level setter."
+  :notifications "Subscribe before enabling. Only the original owned runtime controller enables notifications. The sparse registration preserves other application callbacks. False does not unsubscribe or withdraw queued deliveries. Clojure uses independent ordered 64-item channels with visible overflow instead of executing Node observers serially. Capture subscription admission at frame receipt; closing one channel affects no other subscriber."
+  :admission "Node optionally calls owned_host_connection_admit after open and before connect. The released darwin-arm64 classifier omits that symbol; retain the existing connection path when absent. When present, false fails startup and closes the connection before releasing its callback. The runtime registration RPC still decides whether the caller is its controller."
+  :permission "readOnly describes the work still needing approval, not every effect of the command. Preserve absence/false/true; do not infer consent. Existing approved work can have side effects. The runtime treats scoped approvals for these requests as approve-once."
+  :format "responsesTextFormat is a typed envelope; format and initialFormat are opaque recursive JsonValue fields. Preserve their keys on live and historical paths, including explicit null."
+  :events "The Node event union adds only experimental feedback nudges. Private CLI schemas also add prompt-cache diagnostic fields; these are generated-only, not stable Node events. Session errors can report empty_turn/static_context_blocked. Absent cache reads differ from zero; no SDK default is added."
+  :git "enableHostGitOperations=false suppresses host repository operations/context, not shell git or organization-policy repository identification."
+  :models "listModels still returns only the model vector. Auto routing metadata remains on experimental raw RPC; no additional result or gateway is exposed."
+  :experimental "ExtensionSources.session, runtime-host bootstrap/configuration and feedback/workflow additions stay outside stable support. Session.setTools and MemoryConfiguration.storeMemory retain their separately accepted 2.0.4 opt-ins; handwritten contracts are unchanged."
+  :internal "Host application callback DTOs, original-controller admission and runtime services are implementation details. The two handwritten public notification methods use primitive types; they do not expose the internal/experimental DTOs."
+  :generated "Remote frontend URL, provider/model resolution, loaded skill snapshots, auth state, binary-reference resolution, extension configuration, repository hook-source probes and plugin change/launch metadata do not add high-level operations. No untyped RPC gateway."
+  :transport "TCP host selection and host.transports.start cancellation/cleanup apply to excluded SDK transports. Parent-extension join and extension exports are unchanged."
+  :language-specific "Node erased-options compatibility, startup AbortSignal error precedence, and Rust source/build/test reorganization do not change the eager Clojure client lifecycle."
+  :tests "Node tests are absent at both pins. Target python/test_client.py corroborates notification ordering, subscription boundaries, independent removal and retirement. Target rust/tests/e2e_cases/inprocess.rs corroborates owned admission and attached-connection refusal. Local framed and classifier tests supply Clojure evidence."
+  :limits "Source snapshots and public release tags were available; GitHub release/merged-PR API reads required SSO authorization. Exact commits, not unavailable PR metadata, identify this sync. Offline native gates do not establish live auth, hosted services or all-platform execution."}}

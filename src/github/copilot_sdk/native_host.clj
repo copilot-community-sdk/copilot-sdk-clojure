@@ -19,16 +19,16 @@
             ScheduledThreadPoolExecutor Semaphore ThreadFactory ThreadPoolExecutor TimeUnit]
            [java.util.jar JarFile]))
 
-;; Maven Central: com.microsoft:copilot-sdk-runtime:2.0.4:<classifier>.jar.sha256.
+;; Maven Central: com.microsoft:copilot-sdk-runtime:2.0.6:<classifier>.jar.sha256.
 (def ^:private classifier-sha256
-  {"darwin-arm64" "e4bfc5953d6e3e652f534ec78bff6c7995bcfa42075a139654e57079f5e2384f"
-   "darwin-x64" "c7485d9033c2d32659d611fc4b2d4389303507a66d85fd4a429b0d022f209aed"
-   "linux-arm64" "dbfd3cee6b8bff0ccd86a76adb94f542c129597509ecab78e798b80ec8696040"
-   "linux-x64" "81cc0cf55f61a7aa70f7776c02ac9264a26c4414a701ee4be5a1c6bd17ea7004"
-   "linuxmusl-arm64" "fc89362c875c864092f5bbeb0210f13315c65eb75f4ea60ab885ca5c9982b4a6"
-   "linuxmusl-x64" "58f8fdb1382e06258a9d257d37a463d136fb8c45b3a069098b17e334267f29d7"
-   "win32-arm64" "059b1ad13a295573240d1c5d3555fed46842f6996973e0dc491b6cd7864996ab"
-   "win32-x64" "38a22b0e15658e5a744d224ee7e193f38202c45f7108b14d27acd3ae73cf22f6"})
+  {"darwin-arm64" "4cd5bf50f17ca71a189553d1c181afe044f5c9231066d3ff1fdaa98b65af0a0e"
+   "darwin-x64" "629d321b45565155141d9614e78e4e33237eac97fcbe1d39a5478b2a97991582"
+   "linux-arm64" "75cff53f62a7d88d27e5e7c53bda1ab8e4a7e38c3d4ee6b164e2e9330df9e755"
+   "linux-x64" "53a97ce003af16baa818995c76b340c323587da5883ebbcda5a507f3c728b3a1"
+   "linuxmusl-arm64" "445d11189bacca2dcd87550dd2b277db110e3224cee064cad8e2df395cf08da7"
+   "linuxmusl-x64" "798a5667de4cbfb8952bcb1fcaf6d287de5c517ac6c83f21ebb3a7d6e51aba51"
+   "win32-arm64" "262412e638a3ad63a2c5d2be73ad645032a57df6c84090888b77dc60a3f51f70"
+   "win32-x64" "69fd6c89b22372a6d431d91b454a3607bcc9dd41b25dcbea7397fa16a17f138e"})
 
 (def ^:private ^"[Ljava.nio.file.CopyOption;" new-file (make-array CopyOption 0))
 (def ^:private ^"[Ljava.nio.file.attribute.FileAttribute;" default-attrs (make-array FileAttribute 0))
@@ -44,7 +44,7 @@
         supplied (filter #(.getResource loader (str "native/" % "/runtime.node")) candidates)]
     (if (= 1 (count supplied))
       (first supplied)
-      (throw (ex-info "Supply exactly one Copilot SDK 2.0.4 runtime classifier for this JVM"
+      (throw (ex-info "Supply exactly one Copilot SDK 2.0.6 runtime classifier for this JVM"
                       {:os (System/getProperty "os.name") :arch Platform/ARCH
                        :candidates candidates :supplied (vec supplied)})))))
 
@@ -53,7 +53,7 @@
         jar-url (when (= "jar" (some-> resource .getProtocol))
                   (.getJarFileURL ^JarURLConnection (.openConnection resource)))]
     (when-not (= "file" (some-> jar-url .getProtocol))
-      (throw (ex-info "A local Copilot SDK 2.0.4 platform classifier JAR is required"
+      (throw (ex-info "A local Copilot SDK 2.0.6 platform classifier JAR is required"
                       {:classifier classifier})))
     (let [digest (MessageDigest/getInstance "SHA-256")
           expected (get classifier-sha256 classifier)
@@ -67,7 +67,7 @@
 (defn- extract-library! ^File [^ClassLoader loader]
   (let [classifier (host-classifier loader)
         prefix (str "native/" classifier "/")
-        root (Files/createTempDirectory "copilot-sdk-2.0.4-" default-attrs)
+        root (Files/createTempDirectory "copilot-sdk-2.0.6-" default-attrs)
         archive (.resolve root "classifier.jar")]
     ;; Until process exit, the library may open assets beside its own image.
     ;; Register parents before children: deleteOnExit removes in reverse order.
@@ -79,7 +79,7 @@
           (with-open [^InputStream in (entry "platform.properties")]
             (let [props (doto (Properties.) (.load in))]
               (when-not (and (= classifier (.getProperty props "classifier"))
-                             (= "1.0.117" (.getProperty props "version")))
+                             (= "1.0.119" (.getProperty props "version")))
                 (throw (ex-info "Unexpected Copilot runtime metadata" {:classifier classifier})))))
           (with-open [manifest (io/reader (entry "runtime-assets.list") :encoding "UTF-8")]
             (doseq [line (line-seq manifest)
@@ -116,6 +116,9 @@
         (throw (ex-info "JNA did not load the verified Copilot runtime image" {})))
       (let [start (.getFunction lib "copilot_runtime_host_start")
             open (.getFunction lib "copilot_runtime_connection_open")
+            ;; Node treats this export as optional; the released macOS classifier omits it.
+            admit (try (.getFunction lib "copilot_runtime_owned_host_connection_admit")
+                       (catch UnsatisfiedLinkError _ nil))
             write (.getFunction lib "copilot_runtime_connection_write")
             close (.getFunction lib "copilot_runtime_connection_close")
             configure-ui (.getFunction lib "copilot_runtime_connection_set_ui_thread_handler")
@@ -128,6 +131,7 @@
                   (.invokeInt start (object-array [argv (long (alength argv)) env (long (alength env))])))
          :open (fn [host callback]
                  (.invokeInt open (object-array [(int host) callback nil nil 0 nil 0 nil 0])))
+         :admit-owned-host (when admit (fn [conn] (native-true? admit (int conn))))
          :write (fn [conn ^bytes frame] (native-true? write (int conn) frame (long (alength frame))))
          :configure-ui (fn [conn enabled?] (native-true? configure-ui (int conn) (byte (if enabled? 1 0))))
          :run-ui-action (fn [conn id] (native-true? run-ui (int conn) (unchecked-int id)))
@@ -313,7 +317,7 @@
       (finally
         (when @interrupted? (.interrupt (Thread/currentThread)))))))
 
-(defn- host-transport [{:keys [start open write close shutdown release-home! configure-ui run-ui-action]} argv env]
+(defn- host-transport [{:keys [start open admit-owned-host write close shutdown release-home! configure-ui run-ui-action]} argv env]
   (let [{:keys [in callback state terminate!]} (inbound 1024 (* 64 1024 1024))
         conn-id (volatile! nil)
         ;; Disabling UI prevents new admissions but does not revoke calls already admitted.
@@ -427,6 +431,8 @@
         (throw (ex-info "Copilot runtime connection open failed" {:host-id host-id})))
       (when (.isInterrupted (Thread/currentThread))
         (throw (InterruptedException. "Interrupted during Copilot runtime connection startup")))
+      (when (and admit-owned-host (not (admit-owned-host @conn-id)))
+        (throw (ex-info "Copilot runtime rejected the SDK-owned controller" {:connection-id @conn-id})))
       (when-let [failure (:terminal @state)]
         (throw (IOException. "Copilot runtime input failed during startup" ^Throwable failure)))
       {:in in

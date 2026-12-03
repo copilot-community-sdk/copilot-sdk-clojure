@@ -166,6 +166,13 @@ Check the separate decisions for [live tool replacement](../../../../doc/adr/202
 and [application-owned memory writes](../../../../doc/adr/2026-11-29-application-owned-memory.md)
 when recertifying these opt-ins; neither belongs in the stable parity claim.
 
+For 2.0.6, `test/resources/native_2_0_6_delta.edn` inventories the host-hook
+option, client extension-state notifications, and event payload changes.
+Check native exports against the released classifier, not only the SDK source:
+an optional upstream C binding need not be present in every release artifact.
+Keep internal callback-registration DTOs private even when a stable handwritten
+method uses them.
+
 ## Deterministic Outputs
 
 Schemas, generated Clojure, API snapshots, and generated docs are outputs of

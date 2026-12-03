@@ -1,5 +1,5 @@
 (ns ^:no-doc github.copilot-sdk.native-fs
-  "SessionFs provider validation and wire operations. Protocol 4, runtime 1.0.117:
+  "SessionFs provider validation and wire operations. Protocol 4:
   microsoft/copilot-sdk@b37e9a311f9fb6a7c31a568af13369ea059aa3e9,
   nodejs/src/sessionFsProvider.ts and client.ts. No operation uses host files."
   (:require [clojure.spec.alpha :as s]

@@ -196,6 +196,26 @@
      :permission-history (mapv :type (filter #(= request-id (get-in % [:data :request-id])) history))
      :content (->> history (filter #(= :copilot/assistant.message (:type %))) last :data :content)}))
 
+(defn- extension-notifications! []
+  (sdk/with-client [first-client (client-options)]
+    (sdk/with-client [second-client (assoc (client-options) :base-directory (str (System/getenv "HOME") "/second"))]
+      (let [first-events (sdk/extension-host-state-events first-client)
+            second-events (sdk/extension-host-state-events second-client)
+            observe (fn [client events id]
+                      (sdk/await!! (sdk/set-extension-host-state-notifications! client true))
+                      (sdk/with-session [_ client {:session-id id :tools {:available-tools []}
+                                                    :extensions {:enabled? false}}]
+                        (let [[value port] (a/alts!! [events (a/timeout 10000)])]
+                          (when-not (= port events) (throw (ex-info "No extension notification" {})))
+                          (when-let [error (:error value)] (throw error))
+                          value)))]
+        (try
+          (let [first-id (observe first-client first-events "11111111-1111-4111-8111-111111111111")
+                second-id (observe second-client second-events "22222222-2222-4222-8222-222222222222")]
+            (sdk/close!! first-client)
+            {:first first-id :second second-id :survivor (:message (sdk/await!! (sdk/ping second-client "survivor")))})
+          (finally (a/close! first-events) (a/close! second-events)))))))
+
 (defn -main
   ([base-url prompt] (-main "text" base-url prompt))
   ([mode base-url prompt]
@@ -206,6 +226,7 @@
                                   "tool" (tool-turn! base-url prompt)
                                   "replace-tools" (replace-tool-turns! base-url prompt)
                                   "memory" (memory-turn! base-url prompt)
+                                  "extension-notifications" (extension-notifications!)
                                   "manual-resume" (manual-resume-turn! base-url prompt)
                                   "continue-permission" (continue-permission! base-url prompt))))
      (finally (shutdown-agents)))))
@@ -223,6 +244,14 @@
     ;; The runtime can prepend a timestamp and context to the user message.
     (is (= (last (str/split-lines (:content last-message))) fixture/prompt))
     (is (= event {:type :copilot/assistant.message :content fixture/answer}))))
+
+(deftest ^:native native-extension-notifications-stay-with-their-owner
+  (let [{:keys [event requests]} (fixture/exercise-turn!
+                                  ["-m" "github.copilot-sdk.native-offline-test" "extension-notifications"]
+                                  (fn [_] (throw (ex-info "Notifications must not call a model" {}))))]
+    (is (= requests []))
+    (is (= event {:first "11111111-1111-4111-8111-111111111111"
+                 :second "22222222-2222-4222-8222-222222222222" :survivor "pong: survivor"}))))
 
 (deftest ^:native native-logical-model-turn-budget
   (let [{:keys [event requests]} (fixture/exercise-turn!
