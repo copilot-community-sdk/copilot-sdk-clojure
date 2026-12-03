@@ -19,16 +19,24 @@
             ScheduledThreadPoolExecutor Semaphore ThreadFactory ThreadPoolExecutor TimeUnit]
            [java.util.jar JarFile]))
 
-;; Maven Central: com.microsoft:copilot-sdk-runtime:2.0.6:<classifier>.jar.sha256.
-(def ^:private classifier-sha256
-  {"darwin-arm64" "4cd5bf50f17ca71a189553d1c181afe044f5c9231066d3ff1fdaa98b65af0a0e"
-   "darwin-x64" "629d321b45565155141d9614e78e4e33237eac97fcbe1d39a5478b2a97991582"
-   "linux-arm64" "75cff53f62a7d88d27e5e7c53bda1ab8e4a7e38c3d4ee6b164e2e9330df9e755"
-   "linux-x64" "53a97ce003af16baa818995c76b340c323587da5883ebbcda5a507f3c728b3a1"
-   "linuxmusl-arm64" "445d11189bacca2dcd87550dd2b277db110e3224cee064cad8e2df395cf08da7"
-   "linuxmusl-x64" "798a5667de4cbfb8952bcb1fcaf6d287de5c517ac6c83f21ebb3a7d6e51aba51"
-   "win32-arm64" "262412e638a3ad63a2c5d2be73ad645032a57df6c84090888b77dc60a3f51f70"
-   "win32-x64" "69fd6c89b22372a6d431d91b454a3607bcc9dd41b25dcbea7397fa16a17f138e"})
+;; Maven Central: com.microsoft:copilot-sdk-runtime:<version>:<classifier>.jar.sha256.
+(def ^:private classifier-releases
+  {"darwin-arm64" {"4cd5bf50f17ca71a189553d1c181afe044f5c9231066d3ff1fdaa98b65af0a0e" "1.0.119"
+                   "5bf879cad68c7973d6321459ffa91474936eb05202ebf2d2387c6e012e7fa4f1" "1.0.120"}
+   "darwin-x64" {"629d321b45565155141d9614e78e4e33237eac97fcbe1d39a5478b2a97991582" "1.0.119"
+                 "852e8f2a48322ecc7334f4f384d581f23951801529c5871040943adf9bbd547c" "1.0.120"}
+   "linux-arm64" {"75cff53f62a7d88d27e5e7c53bda1ab8e4a7e38c3d4ee6b164e2e9330df9e755" "1.0.119"
+                  "175f797ed35a175246d46e0bcf27af4533caa7ff0862ca919a6e972e1678cdfd" "1.0.120"}
+   "linux-x64" {"53a97ce003af16baa818995c76b340c323587da5883ebbcda5a507f3c728b3a1" "1.0.119"
+                "facd6b3a78e40fa5044dc482732183c605090be41fb47dc455252f68f9c2bd00" "1.0.120"}
+   "linuxmusl-arm64" {"445d11189bacca2dcd87550dd2b277db110e3224cee064cad8e2df395cf08da7" "1.0.119"
+                      "76f5beef5c102f7e402f3771bb4a82e9d258ac49ff0cc5c883b8adb90d75d5ce" "1.0.120"}
+   "linuxmusl-x64" {"798a5667de4cbfb8952bcb1fcaf6d287de5c517ac6c83f21ebb3a7d6e51aba51" "1.0.119"
+                    "ef8fc75ee33c4083808582d4aedb20778badfb54b33c6064c3ce825d7ae8176e" "1.0.120"}
+   "win32-arm64" {"262412e638a3ad63a2c5d2be73ad645032a57df6c84090888b77dc60a3f51f70" "1.0.119"
+                  "8184aefdab962f6d71be00ad8fed355b7e9312e6676b0e1144ad06e9f0c758c1" "1.0.120"}
+   "win32-x64" {"69fd6c89b22372a6d431d91b454a3607bcc9dd41b25dcbea7397fa16a17f138e" "1.0.119"
+                "17bcc60f460fdd38a46a2423991437721216b9596c7da3832705aa7842de4602" "1.0.120"}})
 
 (def ^:private ^"[Ljava.nio.file.CopyOption;" new-file (make-array CopyOption 0))
 (def ^:private ^"[Ljava.nio.file.attribute.FileAttribute;" default-attrs (make-array FileAttribute 0))
@@ -44,7 +52,7 @@
         supplied (filter #(.getResource loader (str "native/" % "/runtime.node")) candidates)]
     (if (= 1 (count supplied))
       (first supplied)
-      (throw (ex-info "Supply exactly one Copilot SDK 2.0.6 runtime classifier for this JVM"
+      (throw (ex-info "Supply exactly one supported Copilot SDK runtime classifier for this JVM"
                       {:os (System/getProperty "os.name") :arch Platform/ARCH
                        :candidates candidates :supplied (vec supplied)})))))
 
@@ -53,49 +61,51 @@
         jar-url (when (= "jar" (some-> resource .getProtocol))
                   (.getJarFileURL ^JarURLConnection (.openConnection resource)))]
     (when-not (= "file" (some-> jar-url .getProtocol))
-      (throw (ex-info "A local Copilot SDK 2.0.6 platform classifier JAR is required"
+      (throw (ex-info "A local Copilot SDK platform classifier JAR is required"
                       {:classifier classifier})))
     (let [digest (MessageDigest/getInstance "SHA-256")
-          expected (get classifier-sha256 classifier)
+          expected (get classifier-releases classifier)
           actual (with-open [in (DigestInputStream. (io/input-stream (io/file (.toURI jar-url))) digest)]
                    (Files/copy in target new-file)
-                   (.formatHex (HexFormat/of) (.digest digest)))]
-      (when-not (= expected actual)
+                   (.formatHex (HexFormat/of) (.digest digest)))
+          engine-version (get expected actual)]
+      (when-not engine-version
         (throw (ex-info "Copilot runtime classifier SHA-256 mismatch"
-                        {:classifier classifier :expected expected :actual actual}))))))
+                        {:classifier classifier :expected (keys expected) :actual actual})))
+      engine-version)))
 
 (defn- extract-library! ^File [^ClassLoader loader]
   (let [classifier (host-classifier loader)
         prefix (str "native/" classifier "/")
-        root (Files/createTempDirectory "copilot-sdk-2.0.6-" default-attrs)
+        root (Files/createTempDirectory "copilot-sdk-" default-attrs)
         archive (.resolve root "classifier.jar")]
     ;; Until process exit, the library may open assets beside its own image.
     ;; Register parents before children: deleteOnExit removes in reverse order.
     (.deleteOnExit (.toFile root))
     (try
-      (copy-verified-jar! loader classifier archive)
-      (with-open [jar (JarFile. (.toFile archive))]
-        (letfn [(entry [p] (.getInputStream jar (.getJarEntry jar (str prefix p))))]
-          (with-open [^InputStream in (entry "platform.properties")]
-            (let [props (doto (Properties.) (.load in))]
-              (when-not (and (= classifier (.getProperty props "classifier"))
-                             (= "1.0.119" (.getProperty props "version")))
-                (throw (ex-info "Unexpected Copilot runtime metadata" {:classifier classifier})))))
-          (with-open [manifest (io/reader (entry "runtime-assets.list") :encoding "UTF-8")]
-            (doseq [line (line-seq manifest)
-                    :let [[mode name] (str/split line #"\t" 2)
-                          path (.resolve root ^String name)]]
-              (doseq [^File dir (reverse (take-while #(not (.exists ^File %))
-                                                     (iterate #(.getParentFile ^File %)
-                                                              (.getParentFile (.toFile path)))))]
-                (Files/createDirectory (.toPath dir) default-attrs)
-                (.deleteOnExit dir))
-              (with-open [^InputStream in (entry name)]
-                (Files/copy in path new-file))
-              (.deleteOnExit (.toFile path))
-              (when (and (= "755" mode) (not (Platform/isWindows))
-                         (not (.setExecutable (.toFile path) true true)))
-                (throw (IOException. (str "Cannot set executable bit on " path))))))))
+      (let [engine-version (copy-verified-jar! loader classifier archive)]
+        (with-open [jar (JarFile. (.toFile archive))]
+          (letfn [(entry [p] (.getInputStream jar (.getJarEntry jar (str prefix p))))]
+            (with-open [^InputStream in (entry "platform.properties")]
+              (let [props (doto (Properties.) (.load in))]
+                (when-not (and (= classifier (.getProperty props "classifier"))
+                               (= engine-version (.getProperty props "version")))
+                  (throw (ex-info "Unexpected Copilot runtime metadata" {:classifier classifier})))))
+            (with-open [manifest (io/reader (entry "runtime-assets.list") :encoding "UTF-8")]
+              (doseq [line (line-seq manifest)
+                      :let [[mode name] (str/split line #"\t" 2)
+                            path (.resolve root ^String name)]]
+                (doseq [^File dir (reverse (take-while #(not (.exists ^File %))
+                                                       (iterate #(.getParentFile ^File %)
+                                                                (.getParentFile (.toFile path)))))]
+                  (Files/createDirectory (.toPath dir) default-attrs)
+                  (.deleteOnExit dir))
+                (with-open [^InputStream in (entry name)]
+                  (Files/copy in path new-file))
+                (.deleteOnExit (.toFile path))
+                (when (and (= "755" mode) (not (Platform/isWindows))
+                           (not (.setExecutable (.toFile path) true true)))
+                  (throw (IOException. (str "Cannot set executable bit on " path)))))))))
       (Files/delete archive)
       (.getCanonicalFile (.toFile (.resolve root "runtime.node")))
       (catch Throwable t

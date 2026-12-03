@@ -10,10 +10,21 @@
            [java.nio.charset StandardCharsets]
            [java.nio.file Files Path]
            [java.nio.file.attribute FileAttribute]
+           [java.util Properties]
            [java.util.concurrent CompletableFuture TimeUnit]))
 
 (def prompt "Read the offline fixture.")
 (def answer "Native turn complete.")
+
+(defn runtime-version []
+  (let [loader (clojure.lang.RT/baseLoader)
+        classifiers ["darwin-arm64" "darwin-x64" "linux-arm64" "linux-x64"
+                     "linuxmusl-arm64" "linuxmusl-x64" "win32-arm64" "win32-x64"]
+        resources (keep #(.getResource loader (str "native/" % "/platform.properties")) classifiers)]
+    (when-not (= 1 (count resources))
+      (throw (ex-info "Expected exactly one native classifier" {:resources (count resources)})))
+    (with-open [in (io/input-stream (first resources))]
+      (.getProperty (doto (Properties.) (.load in)) "version"))))
 
 (defn- completion-stream [deltas finish]
   (let [chunk (fn [delta finish]
