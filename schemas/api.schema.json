@@ -4883,7 +4883,7 @@
         "description": "Lists Copilot models available to the authenticated user.",
         "params": {
           "$ref": "#/definitions/ModelsListRequest",
-          "description": "Optional opaque account selection, compatibility GitHub token, or streamer-mode masking used to list models."
+          "description": "Optional opaque account selection, compatibility GitHub token, streamer-mode masking, or utility-model listing used to list models."
         },
         "result": {
           "$ref": "#/definitions/ModelList",
@@ -4923,12 +4923,16 @@
                 "streamerMode": {
                   "type": "boolean",
                   "description": "When true, replaces the display names of preview and hidden models with `Hidden Model N`, and masks their promotion and data-retention text. Model ids are unchanged."
+                },
+                "includeUtilityModels": {
+                  "type": "boolean",
+                  "description": "When true, also lists the utility models the runtime recognizes, which the model picker hides, after the picker models and most preferred first, and marks every utility model with `utility: true`. A session on a utility model sends every request as background work, so hosts can run work such as titles or summaries in one. When omitted or false, the list is unchanged."
                 }
               },
               "additionalProperties": false
             }
           ],
-          "description": "Optional opaque account selection, compatibility GitHub token, or streamer-mode masking used to list models.",
+          "description": "Optional opaque account selection, compatibility GitHub token, streamer-mode masking, or utility-model listing used to list models.",
           "title": "ModelsListRequest"
         },
         "result": {
@@ -7024,6 +7028,22 @@
         "result": {
           "$ref": "#/definitions/CloudTasksSharingStatusResult",
           "description": "The sharing status a cloud task carries after the call. Read `credentialResolved` first: when it is false no request was attempted at all, which is a different outcome from a request the service declined.",
+          "visibility": "internal"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
+      "lookupCloudHistoryId": {
+        "rpcMethod": "cloudTasks.lookupCloudHistoryId",
+        "description": "Finds a cloud task identifier from a cloud history session UUID. IDEs and SDK hosts use this lookup before opening a cloud task link. Multiple task mappings remain ambiguous, and history without a task mapping remains cloud-only. The runtime resolves current account credentials for each request and does not open or take ownership of the remote session.",
+        "params": {
+          "$ref": "#/definitions/CloudTasksLookupCloudHistoryIdParams",
+          "description": "Looks up the cloud task recorded for a cloud history session, without opening or transferring the remote session.",
+          "visibility": "internal"
+        },
+        "result": {
+          "$ref": "#/definitions/CloudTasksLookupCloudHistoryIdResult",
+          "description": "Cloud history lookup outcome. This result never opens the mapped task.",
           "visibility": "internal"
         },
         "stability": "experimental",
@@ -9150,6 +9170,52 @@
           "description": "Policy from cached and registered models without a network request."
         },
         "stability": "experimental"
+      },
+      "getProviderReasoningDefault": {
+        "rpcMethod": "session.model.getProviderReasoningDefault",
+        "description": "Reads the initial provider-defined reasoning effort for a session without changing its selection. An existing session effort takes precedence.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            },
+            "providerConfigured": {
+              "type": "boolean",
+              "description": "Whether the host configured a custom provider."
+            },
+            "altProvidersEnabled": {
+              "type": "boolean",
+              "description": "Whether alternate providers are enabled."
+            },
+            "agentModel": {
+              "type": "string",
+              "description": "The host's alternate agent model setting."
+            },
+            "modelFamily": {
+              "type": "string",
+              "description": "The model family selected by the host's merged settings."
+            }
+          },
+          "required": [
+            "sessionId",
+            "providerConfigured",
+            "altProvidersEnabled"
+          ],
+          "additionalProperties": false,
+          "description": "Provider context for a session's initial reasoning effort.",
+          "title": "ModelGetProviderReasoningDefaultRequest",
+          "visibility": "internal",
+          "stability": "experimental"
+        },
+        "result": {
+          "$ref": "#/definitions/ModelGetProviderReasoningDefaultResult",
+          "description": "The provider's initial reasoning effort, when applicable.",
+          "visibility": "internal"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
       },
       "getReasoningSummaries": {
         "rpcMethod": "session.model.getReasoningSummaries",
@@ -12939,6 +13005,10 @@
             "configSource": {
               "$ref": "#/definitions/SandboxConfigSource",
               "description": "Origin of the saved preference; this field grants no bypass authority."
+            },
+            "expectedChoice": {
+              "$ref": "#/definitions/SandboxSessionChoice",
+              "description": "Reset only while this owner and explicit choice still match. A mismatch leaves the session unchanged."
             }
           },
           "required": [
@@ -16138,6 +16208,31 @@
       }
     },
     "customizations": {
+      "getPolicy": {
+        "rpcMethod": "session.customizations.getPolicy",
+        "description": "Reads current enterprise restrictions on this session's customization surfaces without fetching policy or changing the session. Clients can use this advisory snapshot for their controls; the runtime independently enforces policy when customizations load.",
+        "params": {
+          "type": "object",
+          "properties": {
+            "sessionId": {
+              "type": "string",
+              "description": "Target session identifier"
+            }
+          },
+          "required": [
+            "sessionId"
+          ],
+          "additionalProperties": false,
+          "description": "Identifies the target session."
+        },
+        "result": {
+          "$ref": "#/definitions/CustomizationPolicy",
+          "description": "Current enterprise restrictions on session customizations. Malformed managed policy fails closed. MCP also remains restricted while its policy is pending; other surfaces reflect resolved policy.",
+          "visibility": "internal"
+        },
+        "stability": "experimental",
+        "visibility": "internal"
+      },
       "reload": {
         "rpcMethod": "session.customizations.reload",
         "description": "For local sessions, reconciles repository context and discovered instructions, plugins, skills, agents, hooks, MCP servers, and extensions after files appear or change under the working directory. Independent component failures are returned in outcomes and errors; a rejected call can have partially applied earlier steps. Remote sessions must reload on their agent host instead. The model-facing context is rebuilt on the next turn.",
@@ -18607,29 +18702,6 @@
         },
         "stability": "experimental"
       },
-      "getBuiltinAgentFlagOverrides": {
-        "rpcMethod": "session.tools.getBuiltinAgentFlagOverrides",
-        "description": "Returns the session-latched flags for built-in agent availability without filtering disabled agents.",
-        "params": {
-          "type": "object",
-          "properties": {
-            "sessionId": {
-              "type": "string",
-              "description": "Target session identifier"
-            }
-          },
-          "required": [
-            "sessionId"
-          ],
-          "additionalProperties": false,
-          "description": "Identifies the target session."
-        },
-        "result": {
-          "$ref": "#/definitions/ToolsGetBuiltinAgentFlagOverridesResult",
-          "description": "Session-latched flags for built-in agent availability."
-        },
-        "stability": "experimental"
-      },
       "taskCompleteEventData": {
         "rpcMethod": "session.tools.taskCompleteEventData",
         "description": "Projects a completed task_complete tool call into its label-safe session event payload.",
@@ -20646,6 +20718,38 @@
             "description": "Summary of persisted location permissions applied to the session."
           },
           "stability": "experimental"
+        },
+        "checkSamplingApproval": {
+          "rpcMethod": "session.permissions.locations.checkSamplingApproval",
+          "description": "Reports whether an approval saved for the session's location approves MCP sampling requests from a server. Each saved approval is matched on its own kind, so an approval for the tools of a server that happens to be named like a rule kind is not read as a sampling approval, which the rules `apply` reports cannot tell apart. Reading installs the location's saved approvals only when they have not been loaded yet and never restores approvals removed from the session. Blanket approval and launch rules are not considered. Marked internal because it carries one CLI decision; it can become public once an SDK consumer needs it.",
+          "params": {
+            "type": "object",
+            "properties": {
+              "sessionId": {
+                "type": "string",
+                "description": "Target session identifier"
+              },
+              "serverName": {
+                "type": "string",
+                "description": "Name of the MCP server that sent the sampling request"
+              }
+            },
+            "required": [
+              "sessionId",
+              "serverName"
+            ],
+            "additionalProperties": false,
+            "description": "MCP server whose sampling requests to check against the approvals saved for the session's location.",
+            "title": "PermissionLocationCheckSamplingApprovalParams",
+            "visibility": "internal",
+            "stability": "experimental"
+          },
+          "result": {
+            "type": "boolean",
+            "description": "True when an approval saved for the session's location approves sampling from the server."
+          },
+          "stability": "experimental",
+          "visibility": "internal"
         },
         "addToolApproval": {
           "rpcMethod": "session.permissions.locations.addToolApproval",
@@ -36579,6 +36683,75 @@
       "visibility": "internal",
       "stability": "experimental"
     },
+    "CloudTasksLookupCloudHistoryIdParams": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string",
+          "description": "Cloud history session UUID to look up."
+        },
+        "authInfo": {
+          "description": "Account identity used to resolve the current credential and Copilot endpoint.",
+          "x-opaque-json": true
+        },
+        "authSessionId": {
+          "type": "string",
+          "description": "Local credential-owning session attached to this connection on this SDK engine. This routes to the session's current auth owner; it grants no access. Its identity must match authInfo. Never supply the target cloud UUID. Omit for the connection's default credential owner."
+        },
+        "authContextId": {
+          "type": "string",
+          "description": "Retained credential owner used to renew credentials for this request."
+        },
+        "integrationId": {
+          "type": "string",
+          "description": "Client integration identifier sent with the history request."
+        },
+        "copilotApiUrl": {
+          "type": "string",
+          "description": "Expected Copilot API endpoint. When supplied, it must match the credential owner's configured endpoint."
+        }
+      },
+      "required": [
+        "sessionId",
+        "authInfo",
+        "integrationId"
+      ],
+      "additionalProperties": false,
+      "description": "Looks up the cloud task recorded for a cloud history session, without opening or transferring the remote session.",
+      "title": "CloudTasksLookupCloudHistoryIdParams",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "CloudTasksLookupCloudHistoryIdResult": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "description": "Outcome: task-id, cloud-only, ambiguous, not-found, or unavailable."
+        },
+        "sessionId": {
+          "type": "string",
+          "description": "Canonical session UUID, or the unchanged input when it is not a UUID."
+        },
+        "taskId": {
+          "type": "string",
+          "description": "Unique mapped task identifier when the outcome is task-id."
+        },
+        "diagnostic": {
+          "type": "string",
+          "description": "Failure detail when cloud history is unavailable."
+        }
+      },
+      "required": [
+        "kind",
+        "sessionId"
+      ],
+      "additionalProperties": false,
+      "description": "Cloud history lookup outcome. This result never opens the mapped task.",
+      "title": "CloudTasksLookupCloudHistoryIdResult",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
     "CloudTasksResolveTaskIdParams": {
       "type": "object",
       "properties": {
@@ -38953,6 +39126,48 @@
       "additionalProperties": false,
       "description": "Lightweight metadata for a currently initialized session tool",
       "title": "CurrentToolMetadata"
+    },
+    "CustomizationPolicy": {
+      "type": "object",
+      "properties": {
+        "lockedSurfaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Surfaces whose user and workspace customizations are blocked: skills, agents, hooks, mcp, or extensions.",
+          "visibility": "internal"
+        },
+        "allowManagedMcpServersOnly": {
+          "type": "boolean",
+          "description": "Whether only managed MCP servers are eligible.",
+          "visibility": "internal"
+        },
+        "allowManagedHooksOnly": {
+          "type": "boolean",
+          "description": "Whether only managed and managed-plugin hooks are eligible.",
+          "visibility": "internal"
+        },
+        "managedForceEnabledPluginKeys": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Plugin keys forced on by managed policy. Only a full plugin-name@marketplace-name identity authorizes a plugin under managed-only restrictions; bare names do not.",
+          "visibility": "internal"
+        }
+      },
+      "required": [
+        "lockedSurfaces",
+        "allowManagedMcpServersOnly",
+        "allowManagedHooksOnly",
+        "managedForceEnabledPluginKeys"
+      ],
+      "additionalProperties": false,
+      "description": "Current enterprise restrictions on session customizations. Malformed managed policy fails closed. MCP also remains restricted while its policy is pending; other surfaces reflect resolved policy.",
+      "title": "CustomizationPolicy",
+      "visibility": "internal",
+      "stability": "experimental"
     },
     "CustomizationReloadOutcome": {
       "type": "object",
@@ -65992,6 +66207,10 @@
         "provider": {
           "$ref": "#/definitions/ModelProviderRef",
           "description": "The native model provider that produced this model, as a neutral reference (opaque id, human-readable label, and provider kind). Preserved by `session.model.list` and `server.models.list` when supplied by the catalog producer; omitted for unattributed and configured BYOK models. This identifies the model source, not an account or agent harness."
+        },
+        "utility": {
+          "type": "boolean",
+          "description": "`true` for a utility model the runtime recognizes: a session on it sends every request as background work. Hosts can run background work, such as titles or summaries, in a session on a utility model. Present only when `models.list` was called with `includeUtilityModels: true`."
         }
       },
       "required": [
@@ -66689,6 +66908,50 @@
         "slug"
       ],
       "description": "A generated or derived branch slug.",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "ModelGetProviderReasoningDefaultRequest": {
+      "type": "object",
+      "properties": {
+        "providerConfigured": {
+          "type": "boolean",
+          "description": "Whether the host configured a custom provider."
+        },
+        "altProvidersEnabled": {
+          "type": "boolean",
+          "description": "Whether alternate providers are enabled."
+        },
+        "agentModel": {
+          "type": "string",
+          "description": "The host's alternate agent model setting."
+        },
+        "modelFamily": {
+          "type": "string",
+          "description": "The model family selected by the host's merged settings."
+        }
+      },
+      "required": [
+        "providerConfigured",
+        "altProvidersEnabled"
+      ],
+      "additionalProperties": false,
+      "description": "Provider context for a session's initial reasoning effort.",
+      "title": "ModelGetProviderReasoningDefaultRequest",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "ModelGetProviderReasoningDefaultResult": {
+      "type": "object",
+      "properties": {
+        "reasoningEffort": {
+          "type": "string",
+          "description": "The effort to apply, omitted when no provider default applies."
+        }
+      },
+      "additionalProperties": false,
+      "description": "The provider's initial reasoning effort, when applicable.",
+      "title": "ModelGetProviderReasoningDefaultResult",
       "visibility": "internal",
       "stability": "experimental"
     },
@@ -67991,12 +68254,16 @@
             "streamerMode": {
               "type": "boolean",
               "description": "When true, replaces the display names of preview and hidden models with `Hidden Model N`, and masks their promotion and data-retention text. Model ids are unchanged."
+            },
+            "includeUtilityModels": {
+              "type": "boolean",
+              "description": "When true, also lists the utility models the runtime recognizes, which the model picker hides, after the picker models and most preferred first, and marks every utility model with `utility: true`. A session on a utility model sends every request as background work, so hosts can run work such as titles or summaries in one. When omitted or false, the list is unchanged."
             }
           },
           "additionalProperties": false
         }
       ],
-      "description": "Optional opaque account selection, compatibility GitHub token, or streamer-mode masking used to list models.",
+      "description": "Optional opaque account selection, compatibility GitHub token, streamer-mode masking, or utility-model listing used to list models.",
       "title": "ModelsListRequest"
     },
     "ModelStartupAdmissionRequest": {
@@ -70394,6 +70661,23 @@
       "additionalProperties": false,
       "description": "Summary of persisted location permissions applied to the session.",
       "title": "PermissionLocationApplyResult"
+    },
+    "PermissionLocationCheckSamplingApprovalParams": {
+      "type": "object",
+      "properties": {
+        "serverName": {
+          "type": "string",
+          "description": "Name of the MCP server that sent the sampling request"
+        }
+      },
+      "required": [
+        "serverName"
+      ],
+      "additionalProperties": false,
+      "description": "MCP server whose sampling requests to check against the approvals saved for the session's location.",
+      "title": "PermissionLocationCheckSamplingApprovalParams",
+      "visibility": "internal",
+      "stability": "experimental"
     },
     "PermissionLocationResolveParams": {
       "type": "object",
@@ -81458,6 +81742,10 @@
         "configSource": {
           "$ref": "#/definitions/SandboxConfigSource",
           "description": "Origin of the saved preference; this field grants no bypass authority."
+        },
+        "expectedChoice": {
+          "$ref": "#/definitions/SandboxSessionChoice",
+          "description": "Reset only while this owner and explicit choice still match. A mismatch leaves the session unchanged."
         }
       },
       "required": [
@@ -81513,6 +81801,27 @@
         "restored": "The sandbox is enabled for this session; nothing was persisted."
       }
     },
+    "SandboxSessionChoice": {
+      "type": "object",
+      "properties": {
+        "incarnation": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Runtime incarnation of the session that accepted the settings edit."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Explicit choice revision from the accepted sandbox snapshot."
+        }
+      },
+      "required": [
+        "incarnation",
+        "revision"
+      ],
+      "additionalProperties": false,
+      "description": "Runtime owner and explicit choice that a conditional reset must still match."
+    },
     "SandboxSessionState": {
       "type": "object",
       "properties": {
@@ -81525,6 +81834,11 @@
           "type": "integer",
           "minimum": 0,
           "description": "Monotonic revision of this live session's sandbox projection."
+        },
+        "choiceRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Revision of explicit session choices, unchanged by policy refreshes."
         },
         "config": {
           "description": "Effective sandbox configuration after managed composition.",
@@ -82919,6 +83233,38 @@
       "additionalProperties": false,
       "description": "Internal request for sending a system notification.",
       "title": "SendSystemNotificationRequest",
+      "stability": "experimental"
+    },
+    "SensitivityLabel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Label identifier, a lowercase hyphenated GUID."
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the label."
+        },
+        "color": {
+          "type": "string",
+          "description": "Display color of the label, when the provider supplied one."
+        },
+        "tooltip": {
+          "type": "string",
+          "description": "Tooltip text describing the label, when the provider supplied one."
+        },
+        "isEncrypted": {
+          "type": "boolean",
+          "description": "Whether the label encrypts content, when the provider stated it explicitly. Absent means unknown."
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A Microsoft Purview sensitivity label, as applied to a model request or reported by a tool result.",
       "stability": "experimental"
     },
     "ServerAgentList": {
@@ -96519,6 +96865,11 @@
         "taskCompletionDecision": {
           "$ref": "#/definitions/TaskCompletionDecision",
           "description": "Completion-review decision produced by the task-completion tool."
+        },
+        "sensitivityLabel": {
+          "$ref": "#/definitions/SensitivityLabel",
+          "description": "Sensitivity label of the result content, shown to the user and never sent to the model.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -96591,22 +96942,6 @@
       "additionalProperties": false,
       "description": "A tool name and arguments to execute through the session's native invocation pipeline.",
       "title": "ToolsExecuteRequest",
-      "stability": "experimental"
-    },
-    "ToolsGetBuiltinAgentFlagOverridesResult": {
-      "type": "object",
-      "properties": {
-        "removeTaskSubagent": {
-          "type": "boolean",
-          "description": "Whether the session hides the task subagent."
-        }
-      },
-      "required": [
-        "removeTaskSubagent"
-      ],
-      "additionalProperties": false,
-      "description": "Session-latched flags for built-in agent availability.",
-      "title": "ToolsGetBuiltinAgentFlagOverridesResult",
       "stability": "experimental"
     },
     "ToolsGetBuiltinDescriptorsRequest": {

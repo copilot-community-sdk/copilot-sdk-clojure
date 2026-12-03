@@ -1,0 +1,45 @@
+{:baseline "native_2_0_6_delta.edn"
+ :tag "v2.0.7"
+ :snapshot-tag "sdk-snapshot/v2.0.7"
+ :commit "25b0bfb31a3107e524146f94b88dd15c96e2deb2"
+ :language-tags {"go/v2.0.7" "25b0bfb31a3107e524146f94b88dd15c96e2deb2"
+                 "java/v2.0.7" "25b0bfb31a3107e524146f94b88dd15c96e2deb2"
+                 "rust/v2.0.7" "25b0bfb31a3107e524146f94b88dd15c96e2deb2"}
+ :release {"sdkVersion" "2.0.7"
+           "sourceSha" "aa2990dd88d33378b5a35805fed4d3b8d7b07b81"
+           "runtimeVersion" "1.0.120"
+           "channel" "latest"
+           "promotion" true}
+ :schema-archive {:asset "github-copilot-1.0.120-linux-x64.tgz"
+                  :sha256 "5b2d9b399d5cdfe222f892956009a005330a67f30292fe3b3221474beb0813eb"
+                  :manifest "https://github.com/github/copilot-cli/releases/download/v1.0.120/SHA256SUMS.txt"}
+ :protocol 4
+ :event-source-blob "ee50bf1246f9746c354caf4c1c8a519ed9f6cea9"
+ :rpc-source-blob "73f4488c5462ff9bc68f7cd9989e79f53fcb7664"
+ :node-public-source-files ["index" "types" "client" "session"]
+ :added-event-fields
+ {SandboxStateChangedData {choiceRevision :stable}
+  AssistantUsageData {routedAutoTier :internal}
+  PermissionPromptRequestExtensionLaunch {rememberedConsent :experimental}
+  ToolExecutionCompleteResult {sensitivityLabel :experimental}}
+ :added-model-fields {Model {utility :experimental}}
+ :generated-only-rpc-methods
+ #{"cloudTasks.lookupCloudHistoryId"
+   "session.customizations.getPolicy"
+   "session.model.getProviderReasoningDefault"
+   "session.permissions.locations.checkSamplingApproval"}
+ :classification
+ {:stable #{SandboxStateChangedData/choiceRevision}
+  :experimental #{Model/utility PermissionPromptRequestExtensionLaunch/rememberedConsent
+                  ToolExecutionCompleteResult/sensitivityLabel}
+  :internal #{AssistantUsageData/routedAutoTier}
+  :generated-only #{ModelsListRequest/includeUtilityModels
+                    cloudTasks.lookupCloudHistoryId
+                    session.customizations.getPolicy
+                    session.model.getProviderReasoningDefault
+                    session.permissions.locations.checkSamplingApproval}
+  :no-stable-option-or-method-delta true}
+ :behavior
+ {:choice-revision "An optional nonnegative integer on the stable sandbox-state event. Existing event normalization preserves it; regenerate the schema-backed wire specification."
+  :excluded "The utility-model listing option is only in generated RPC types; the stable Node listModels method does not request it. Model.utility is on an explicitly experimental Model type. Other runtime additions are internal or experimental."
+  :version "Target the promoted 2.0.7 release, runtime engine 1.0.120, protocol 4. Keep 2.0.6 selectable through explicit platform aliases without changing the new default."}}

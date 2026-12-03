@@ -179,11 +179,11 @@
       (doseq [ref [tag snapshot-tag]] (is (= (str/trim (git "rev-parse" (str ref "^{commit}"))) commit)))
       (is (= (json/read-str (second (re-find #"(?m)^SDK-Release-Identity: (.+)$" (git "show" "-s" "--format=%B" commit))))
              release))
-      (is (= (get package "copilotCliVersion") (str/trim (slurp ".copilot-schema-version")) (release "runtimeVersion")))
+      (is (= (get package "copilotCliVersion") (release "runtimeVersion")))
       (is (= (get (json/read-str (show commit "sdk-protocol-version.json")) "version") protocol))
       (let [aliases (:aliases (edn/read-string (slurp "deps.edn")))]
         (doseq [platform ["darwin-arm64" "linux-x64"]]
-          (is (= (get-in aliases [(keyword (str "native-" platform)) :extra-deps
+          (is (= (get-in aliases [(keyword (str "native-2.0.6-" platform)) :extra-deps
                                   (symbol (str "com.microsoft/copilot-sdk-runtime$" platform)) :mvn/version])
                  (release "sdkVersion")))))
       (is (= (get package "exports") (get (json/read-str (show old "nodejs/package.json")) "exports")))
@@ -208,6 +208,60 @@
         (is (= (direct-fields events owner 2)
                (into (direct-fields old-events owner 2) (keys (get added-event-fields owner)))) (str owner)))
       (is (= (direct-fields events 'ResponsesTextFormat 2) #{'format 'initialFormat})))))
+
+(deftest pinned-2-0-7-declarations-match-the-classified-delta
+  (when (= "true" (System/getenv "COPILOT_UPSTREAM_VALIDATION"))
+    (let [{:keys [tag snapshot-tag language-tags commit release protocol schema-archive
+                  event-source-blob added-event-fields added-model-fields generated-only-rpc-methods
+                  node-public-source-files rpc-source-blob]}
+          (edn/read-string (slurp (io/resource "resources/native_2_0_7_delta.edn")))
+          base (:commit (edn/read-string (slurp (io/resource "resources/native_2_0_6_delta.edn"))))
+          repo (str/trim (output! "bash" ".github/skills/update-upstream/scripts/resolve-upstream.sh"))
+          git (fn [& args] (apply output! "git" "-C" repo args))
+          show (fn [pin path] (git "show" (str pin ":" path)))
+          src (fn [pin file] (show pin (str "nodejs/src/" file ".ts")))
+          events (src commit "generated/session-events")
+          old-events (src base "generated/session-events")
+          rpc (src commit "generated/rpc")
+          old-rpc (src base "generated/rpc")
+          package (json/read-str (show commit "nodejs/package.json"))
+          aliases (:aliases (edn/read-string (slurp "deps.edn")))]
+      (doseq [ref [tag snapshot-tag]]
+        (is (= commit (str/trim (git "rev-parse" (str ref "^{commit}")))) (str ref)))
+      (doseq [[ref expected] language-tags]
+        (is (= expected (str/trim (git "rev-parse" (str ref "^{commit}")))) (str ref)))
+      (is (= (json/read-str (second (re-find #"(?m)^SDK-Release-Identity: (.+)$" (git "show" "-s" "--format=%B" commit))))
+             release))
+      (is (= (get package "copilotCliVersion") (release "runtimeVersion")))
+      (is (= (get (json/read-str (show commit "sdk-protocol-version.json")) "version") protocol))
+      (is (= (str/trim (slurp ".copilot-schema-version")) (release "runtimeVersion")))
+      (is (str/includes? (slurp "schemas/README.md") (schema-archive :asset)))
+      (is (str/includes? (slurp "build.clj") "(def version \"2.0.7.0\")"))
+      (is (= (schema-archive :asset) "github-copilot-1.0.120-linux-x64.tgz"))
+      (is (= (str/trim (git "rev-parse" (str commit ":nodejs/src/generated/session-events.ts")))
+             event-source-blob))
+      (is (= (str/trim (git "rev-parse" (str commit ":nodejs/src/generated/rpc.ts")))
+             rpc-source-blob))
+      (is (= (get package "exports") (get (json/read-str (show base "nodejs/package.json")) "exports")))
+      (doseq [file node-public-source-files]
+        (is (= (src commit file) (src base file)) file))
+      (is (= (union-variants events 'SessionEvent) (union-variants old-events 'SessionEvent)))
+      (doseq [[owner fields] added-event-fields]
+        (is (= (direct-fields events owner 2)
+               (into (direct-fields old-events owner 2) (keys fields))) (str owner)))
+      (doseq [[owner fields] added-model-fields]
+        (is (= (direct-fields rpc owner 2)
+               (into (direct-fields old-rpc owner 2) (keys fields))) (str owner)))
+      (is (str/includes? rpc "/** @experimental */\nexport interface Model {"))
+      (doseq [method generated-only-rpc-methods]
+        (is (str/includes? rpc method) method)
+        (is (not (str/includes? old-rpc method)) method))
+      (doseq [platform ["darwin-arm64" "linux-x64"]]
+        (let [runtime (symbol (str "com.microsoft/copilot-sdk-runtime$" platform))]
+          (is (= (get-in aliases [(keyword (str "native-" platform)) :extra-deps runtime :mvn/version])
+                 (release "sdkVersion")))
+          (is (= (get-in aliases [(keyword (str "native-2.0.6-" platform)) :extra-deps runtime :mvn/version])
+                 "2.0.6")))))))
 
 (deftest pinned-upstream-declarations-match-catalog
   (when (= "true" (System/getenv "COPILOT_UPSTREAM_VALIDATION"))

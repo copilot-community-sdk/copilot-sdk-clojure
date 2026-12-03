@@ -1,7 +1,29 @@
 (ns github.copilot-sdk.native-specs-test
   (:require [clojure.spec.alpha :as s]
             [clojure.test :refer [deftest is]]
-            [copilot.sdk.specs :as specs]))
+            [copilot.sdk.specs :as specs]
+            [github.copilot-sdk.generated.event-specs :as event-specs]))
+
+(deftest sandbox-state-choice-revision-is-an-optional-nonnegative-integer
+  (let [event {:id "00000000-0000-4000-8000-000000000001"
+               :timestamp "2026-12-03T20:00:00Z"
+               :parent-id nil
+               :ephemeral true
+               :type "session.sandbox_state_changed"
+               :data {:incarnation 1
+                      :revision 2
+                      :choice-revision 3
+                      :config {}
+                      :config-source "session"
+                      :disabled-for-session false
+                      :auto-approve-bypass false
+                      :session-override nil}}]
+    (is (s/valid? ::event-specs/session.sandbox_state_changed event))
+    (is (s/valid? ::event-specs/session.sandbox_state_changed
+                  (update event :data dissoc :choice-revision)))
+    (doseq [invalid ["3" -1 1.5]]
+      (is (not (s/valid? ::event-specs/session.sandbox_state_changed
+                         (assoc-in event [:data :choice-revision] invalid))))))
 
 (deftest opaque-json-has-exact-member-names-and-json-leaves
   (is (s/valid? ::specs/json-object {"A_b/C" [nil false 0 42N 2.5M {"nested-key" ""}]}))

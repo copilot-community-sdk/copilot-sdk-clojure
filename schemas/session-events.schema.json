@@ -2239,6 +2239,11 @@
           "type": "boolean",
           "description": "Whether Auto mode was selected for this model call"
         },
+        "routedAutoTier": {
+          "type": "string",
+          "description": "Auto tier the Auto router routed this call on: the requested tier, or the default it applied when none was requested. Absent for non-Auto calls and when the router did not report one.",
+          "visibility": "internal"
+        },
         "maxPromptTokens": {
           "type": "integer",
           "minimum": 0,
@@ -18188,6 +18193,11 @@
           "$ref": "#/definitions/PermissionAssistedApproval",
           "description": "Assisted-approval information retained for this request, when present.",
           "stability": "experimental"
+        },
+        "rememberedConsent": {
+          "type": "boolean",
+          "description": "True when the runtime verified that a remembered consent covers this extension's current installation and requested access, but did not apply it because the session is unattended. Absent otherwise.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -18258,6 +18268,11 @@
         "assistedApproval": {
           "$ref": "#/definitions/PermissionAssistedApproval",
           "description": "Assisted-approval judge information for this request; present only in assisted mode.",
+          "stability": "experimental"
+        },
+        "rememberedConsent": {
+          "type": "boolean",
+          "description": "True when a remembered consent covered this extension launch in an unattended session. Absent otherwise.",
           "stability": "experimental"
         }
       },
@@ -23639,6 +23654,11 @@
           "minimum": 0,
           "description": "Monotonic revision of this live session's sandbox projection."
         },
+        "choiceRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Revision of explicit session choices, unchanged by policy refreshes."
+        },
         "config": {
           "description": "Effective sandbox configuration, including the current managed floor.",
           "x-opaque-json": true
@@ -24065,7 +24085,7 @@
         "name"
       ],
       "additionalProperties": false,
-      "description": "A sensitivity label the provider applied to one model request.",
+      "description": "A Microsoft Purview sensitivity label, as applied to a model request or reported by a tool result.",
       "stability": "experimental"
     },
     "SensitivityLabelFailure": {
@@ -29185,6 +29205,11 @@
         "mcpMeta": {
           "description": "FIDES IFC label projected from tool ingress metadata (MCP `CallToolResult._meta` or synthesized built-in ingress labels) — persisted as `{ ifc: ... }` (only the `ifc` key, not the whole `_meta`). Persisted so the FIDES IFC label survives session resume: the engine rehydrates accumulated taint by replaying these on load. Populated for ingress sources when FIDES IFC is on. Experimental.",
           "x-opaque-json": true,
+          "stability": "experimental"
+        },
+        "sensitivityLabel": {
+          "$ref": "#/definitions/SensitivityLabel",
+          "description": "Sensitivity label the tool reported for its result, for display only; never sent to the model. Absent when the tool reported no label. Experimental.",
           "stability": "experimental"
         }
       },
