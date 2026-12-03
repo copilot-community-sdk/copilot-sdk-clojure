@@ -3,6 +3,12 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+### Changed (v2.0.7 sync)
+- Target [Microsoft Copilot SDK 2.0.7](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.7)
+  with engine `1.0.120` and protocol `4`; use its matching runtime classifier.
+- Preserve the v2.0.6 runtime through explicit opt-in platform aliases.
+- Validate the optional `:choice-revision` field on sandbox-state events.
+
 ## [2.0.6.0] - 2026-12-03
 ### Changed (v2.0.6 sync)
 - Target [Microsoft Copilot SDK 2.0.6](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.6)

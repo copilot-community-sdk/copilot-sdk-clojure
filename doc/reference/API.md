@@ -1203,6 +1203,10 @@ with an error.
 As on an ordinary core.async channel, a `take!` callback must not block.
 For blocking work, take with `<!!` on a thread your application owns.
 
+The `:copilot/session.sandbox_state_changed` event may include
+`[:data :choice-revision]`, a nonnegative revision of explicit session choices.
+Older runtimes omit it, and policy refreshes do not increment it.
+
 Use `:events {:on-event f}` at open or resume to receive startup events.
 Unlike this callback, `subscribe` does not replay events from before
 registration. An idle callback reserves no worker. Up to **16 observer

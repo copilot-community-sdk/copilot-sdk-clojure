@@ -33,6 +33,19 @@
         (Files/deleteIfExists target)
         (io/delete-file jar)))))
 
+(deftest ^:native supplied-classifier-passes-startup-validation
+  (let [loader (clojure.lang.RT/baseLoader)
+        classifier (#'host/host-classifier loader)
+        dir (Files/createTempDirectory "copilot-classifier-test" (make-array java.nio.file.attribute.FileAttribute 0))
+        target (.resolve dir "classifier.jar")]
+    (try
+      (is (= (fixture/runtime-version)
+             (or (System/getenv "COPILOT_EXPECTED_NATIVE_VERSION") "1.0.120")))
+      (is (= (#'host/copy-verified-jar! loader classifier target) (fixture/runtime-version)))
+      (finally
+        (Files/deleteIfExists target)
+        (Files/deleteIfExists dir)))))
+
 (deftest invalid-options-are-rejected-before-loading-a-host
   (doseq [opts [{} {:mode nil} {:mode :empty} {:mode :empty :session-fs {}}
                 {:mode :empty :base-directory " "} {:mode :coding-agent :github nil}
@@ -542,5 +555,5 @@
                                   ["-m" "github.copilot-sdk.native-host-test"]
                                   (fn [_] (throw (ex-info "Host pings must not call a model" {}))))]
     (is (= requests []))
-    (is (= event {:protocol 4 :runtime "1.0.119" :other "pong: other" :large-reply? true
+    (is (= event {:protocol 4 :runtime (fixture/runtime-version) :other "pong: other" :large-reply? true
                   :closed? true :survivor "pong: survivor"}))))
