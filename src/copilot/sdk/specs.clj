@@ -61,6 +61,28 @@
 (s/def ::json-value json-value?)
 (s/def ::json-object (s/and map? ::json-value))
 
+(defn- closed-map [required optional]
+  (let [fields (merge required optional)]
+    (fn [m]
+      (and (map? m)
+           (every? #(contains? m %) (keys required))
+           (every? (fn [[k v]] (when-let [valid? (fields k)] (valid? v))) m)))))
+
+(s/def ::model-switch-result
+  (closed-map
+   {}
+   {:status #{:applied :unchanged :confirmation-required :cancelled}
+    :model-id string? :deferred? boolean? :queue-id string?
+    :message string? :warning string? :persistence-error string?
+    :deprecation-warnings #(and (vector? %) (every? string? %))
+    :confirmation (closed-map {:target-model-display-name string? :current-tokens number? :target-limit number?}
+                              {:long-context-limit number? :history-conversion-model-display-name string?})
+    :model-state (closed-map {} {:model-id string? :provider-id string? :plan-base-model-id string?
+                                 :plan-base-provider-id string? :reasoning-effort string?
+                                 :context-tier #{"default" "long_context"} :auto-tier string? :fusion-tier string?
+                                 :pending-auto-tier (some-fn nil? string?) :activating-auto-tier (some-fn nil? string?)
+                                 :service-tier (closed-map {:tier string?} {:timeout-seconds pos-int? :fallback-tier string?})})}))
+
 (defn- base64? [text]
   (and (string? text)
        (try

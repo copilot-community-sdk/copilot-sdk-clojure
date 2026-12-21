@@ -13,7 +13,10 @@
   {:name "parcel_status" :description "Read the shipping status of a parcel."
    :parameters {:type "object" :properties {:parcel {:type "string"}} :required ["parcel"]}})
 
-(def session-options {:tools {:available-tools ["custom:parcel_status"] :definitions [parcel-status]}})
+;; Register on create and resume. :no-result leaves new requests pending for respond!!.
+(def session-options
+  {:tools {:available-tools ["custom:parcel_status"] :definitions [parcel-status]}
+   :permissions {:on-request (constantly {:kind :no-result})}})
 
 ;; :continue-pending-work? keeps the saved requests open when the session resumes.
 (def resume-options (assoc session-options :continue-pending-work? true))
@@ -34,14 +37,14 @@
 (defn -main []
   (let [[id permission-id]
         (copilot/with-client [client client-options]
-          ;; :no-result leaves the permission request pending.
-          (copilot/with-session [session client (assoc session-options :permissions {:on-request (constantly {:kind :no-result})})]
+          (copilot/with-session [session client session-options]
             (h/with-subscription [events session]
               (copilot/await!! (copilot/send! session "Call parcel_status once with parcel NW-17. Then report its status."))
-              (let [{:keys [request-id permission-request]} (wait-for events :copilot/permission.requested)]
+              (let [{:keys [request-id permission-request approval-policy]} (wait-for events :copilot/permission.requested)]
                 ;; Check the request now: client 2 approves it by ID alone.
-                (when-not (= {:tool-name "parcel_status" :args {:parcel "NW-17"}}
-                             (select-keys permission-request [:tool-name :args]))
+                (when-not (and (true? (:host-auto-approval-allowed approval-policy))
+                               (= {:kind "custom-tool" :tool-name "parcel_status" :args {:parcel "NW-17"}}
+                                  (select-keys permission-request [:kind :tool-name :args])))
                   (throw (ex-info "Unexpected permission request" {:request permission-request})))
                 (println "Client 1: closing with the permission request pending.")
                 [(copilot/session-id session) request-id]))))
@@ -49,7 +52,9 @@
         (copilot/with-client [client client-options]
           (copilot/with-resumed-session [session client id resume-options]
             (h/with-subscription [events session]
-              (copilot/respond!! session :permission {:request-id permission-id :result {:kind :approve-once}})
+              (copilot/respond!! session :permission
+                                 {:request-id permission-id :result {:kind :approve-once}
+                                  :decision-context {:source :host-policy :surface :sdk :outcome :auto-approved}})
               (let [{:keys [request-id arguments]} (wait-for events :copilot/external_tool.requested)]
                 (when-not (= {:parcel "NW-17"} arguments)
                   (throw (ex-info "Unexpected tool call" {:arguments arguments})))

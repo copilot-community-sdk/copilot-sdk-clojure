@@ -10,6 +10,17 @@
     :copilot.sdk.instrument/result-channel
     :fn
     nil)},
+  copilot.sdk/accept-assisted-approval
+  {:kind :fn,
+   :arglists ([]),
+   :fdef
+   (clojure.spec.alpha/fspec
+    :args
+    (clojure.spec.alpha/cat)
+    :ret
+    clojure.core/map?
+    :fn
+    nil)},
   copilot.sdk/approve-all
   {:kind :fn,
    :arglists ([request invocation]),
@@ -437,6 +448,23 @@
     :copilot.sdk.instrument/result-channel
     :fn
     nil)},
+  copilot.sdk/switch-model!
+  {:kind :fn,
+   :arglists ([session model] [session model tuning]),
+   :fdef
+   (clojure.spec.alpha/fspec
+    :args
+    (clojure.spec.alpha/cat
+     :session
+     :copilot.sdk.instrument/session
+     :model
+     clojure.core/string?
+     :tuning
+     (clojure.spec.alpha/? clojure.core/map?))
+    :ret
+    :copilot.sdk.instrument/result-channel
+    :fn
+    nil)},
   copilot.sdk/with-client
   {:kind :macro, :arglists ([[binding options] & body])},
   copilot.sdk/with-resumed-session
@@ -601,6 +629,7 @@
   :copilot.sdk.specs/log-level
   :copilot.sdk.specs/max-tool-turns
   :copilot.sdk.specs/mcp-call-tool-result
+  :copilot.sdk.specs/model-switch-result
   :copilot.sdk.specs/non-blank-string
   :copilot.sdk.specs/resolve-session-fs-provider
   :copilot.sdk.specs/result-type

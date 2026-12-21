@@ -163,7 +163,7 @@
                     :output [#"Runtime: .+ \| protocol: 4" "Saved sessions: 1"
                              #"Session .+ \| last modified: .+" #"Deleted session .+"]}
     "model-switch" (merge two-models {:model switched-model :requests 2
-                                      :output ["Model: fixture/chat" "Assistant: Maple Lantern"
+                                      :output ["Model: fixture/chat" "Assistant: Maple Lantern" "Switch: :applied"
                                                "Model: fixture/other" "Assistant: Maple Lantern"]})
     "permission-policy" {:model (partial lookup-model [["PRIVATE" "The private catalog is not available."]]) :requests 2
                          :output ["Permission: rejected lookup_language for PRIVATE"

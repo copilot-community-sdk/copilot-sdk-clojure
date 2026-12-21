@@ -186,6 +186,18 @@
       ],
       "additionalProperties": false
     },
+    "ProtocolExternalToolBoundTarget": {
+      "type": "string",
+      "enum": [
+        "pullRequest"
+      ],
+      "description": "A kind of host-bound session target a tool can act on.",
+      "title": "ProtocolExternalToolBoundTarget",
+      "x-enumDescriptions": {
+        "pullRequest": "The pull request the session's host binds to the session (`boundTargets.pullRequest`)."
+      },
+      "stability": "experimental"
+    },
     "ProtocolExternalToolDefer": {
       "type": "string",
       "enum": [
@@ -265,6 +277,10 @@
         "namespace": {
           "$ref": "#/definitions/ProtocolExternalToolNamespace",
           "description": "Optional namespace grouping this tool with related tools. Where the model\nprovider supports native tool namespaces, deferred tools sharing a namespace\nare presented to the model as one group; elsewhere the tool stays flat. The\ntool's `name` remains its unique invocation name either way."
+        },
+        "targetBinding": {
+          "$ref": "#/definitions/ProtocolExternalToolTargetBinding",
+          "description": "Declares that the host executes this tool on one of the session's\nhost-bound targets, which the owning connection sets with\n`session.permissions.configure({ boundTargets })`, unless the call's\narguments name another target. The runtime then tells the Assisted\nPermissions judge which target the call acts on. Declaring it commits\nthe host to act only on that target when the arguments name no other:\nthe host must reject any identifier in the arguments, such as a review\nthread or comment ID, that belongs to a different target. Honored only\nfor tools the session's owning non-extension connection registered, and\nonly when `session.permissions.getCapabilities()` reports `boundTargets`."
         }
       },
       "required": [
@@ -308,6 +324,43 @@
       "additionalProperties": false,
       "description": "Namespace that groups related caller-implemented tools for model tool discovery.",
       "title": "ProtocolExternalToolNamespace",
+      "stability": "experimental"
+    },
+    "ProtocolExternalToolTargetArguments": {
+      "type": "object",
+      "properties": {
+        "repository": {
+          "type": "string",
+          "description": "Parameter holding the repository, in the form the bound target's `repository` uses."
+        },
+        "number": {
+          "type": "string",
+          "description": "Parameter holding the pull request number."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Names of the tool's input parameters that name a pull request explicitly.",
+      "title": "ProtocolExternalToolTargetArguments",
+      "stability": "experimental"
+    },
+    "ProtocolExternalToolTargetBinding": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "$ref": "#/definitions/ProtocolExternalToolBoundTarget",
+          "description": "The session's host-bound target the tool acts on when its call names none."
+        },
+        "arguments": {
+          "$ref": "#/definitions/ProtocolExternalToolTargetArguments",
+          "description": "The tool's own input parameters that name a target explicitly. A call\nthat passes one acts on what it names. Each must be a property of the\ntool's input schema. Omit when no argument can name a target."
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "additionalProperties": false,
+      "description": "How a caller-implemented tool binds its target to one of the session's host-bound targets.",
+      "title": "ProtocolExternalToolTargetBinding",
       "stability": "experimental"
     }
   }

@@ -148,9 +148,11 @@ COPILOT_UPSTREAM_VALIDATION=true bb test
 bb ci:full native-darwin-arm64  # or native-linux-x64 on glibc Linux x64
 ```
 
-The first command validates committed exact-pin evidence against the resolved
-local upstream checkout. Normal `bb test` and CI remain hermetic when that
-external checkout is unavailable.
+The first command validates exact-pin evidence against the resolved local
+upstream checkout. Normal `bb test` needs no external checkout. Linux CI
+enables the comparison: update the upstream checkout `ref` in
+`.github/workflows/ci.yml` to the public snapshot commit and retain full
+history and tags for earlier pins.
 
 Native gates use local model fixtures, not ambient credentials or a CLI.
 Run `bb test:native <classifier>` for the real runtime, and `bb jar` followed

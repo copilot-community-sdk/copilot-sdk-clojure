@@ -1,6 +1,6 @@
 (ns ^:no-doc github.copilot-sdk.session-options
   "Pure builders for native session open, post-open options and message requests.
-  Protocol 4, microsoft/copilot-sdk b37e9a311f9fb6a7c31a568af13369ea059aa3e9,
+  Protocol 4, microsoft/copilot-sdk 14faabdd6c979854d1302eb4468a48efbfb810c4,
   nodejs/src/{types,client,session}.ts.
 
   Only declared keys are accepted. SDK keys become exact JSON strings before
@@ -210,7 +210,9 @@
 
 (def ^:private managed-settings
   (object {:permissions ["permissions"
-                         (object {:disable-bypass-permissions-mode ["disableBypassPermissionsMode" text]
+                         (object {:disable-bypass-permissions-mode
+                                  ["disableBypassPermissionsMode" (scalar #(or (boolean? %) (string? %))
+                                                                          "expected a boolean or policy string")]
                                   :disable-assisted-permissions-mode? ["disableAssistedPermissionsMode" bool]
                                   :deny ["deny" strings] :ask ["ask" strings]
                                   :allow ["allow" strings] :limit-to ["limitTo" strings]})]}))
@@ -266,13 +268,15 @@
   {:reasoning-effort ["reasoningEffort" text] :reasoning-summary ["reasoningSummary" (choice #{:none :concise :detailed})]
    :context-tier ["contextTier" (underscore-choice #{:default :long-context})]})
 
-(def ^:private switch-tuning (object (assoc model-tuning :model-capabilities ["modelCapabilities" model-capabilities])))
+(def ^:private switch-tuning
+  (let [fields (assoc model-tuning :model-capabilities ["modelCapabilities" model-capabilities])]
+    {:set (object fields)
+     :switch (object (assoc fields :compaction-decision ["compactionDecision" (choice #{:compact :cancel})]))}))
 
 (defn model-switch-params
-  "Encode the high-level setModel arguments for session.model.switchTo.
-  Omitted options remain absent. The runtime resolves the model ID."
-  [session-id model tuning-map]
-  (assoc (switch-tuning [] tuning-map) "sessionId" (identifier [:session-id] session-id)
+  "Only switchModel can answer a compaction confirmation."
+  [operation session-id model tuning-map]
+  (assoc ((switch-tuning operation) [] tuning-map) "sessionId" (identifier [:session-id] session-id)
          "modelId" (text [:model] model)))
 
 (def ^:private groups
@@ -282,6 +286,9 @@
                      :capabilities ["capabilities" model-capabilities])
    :tools {:definitions ["definitions" tool-definitions]
            :available-tools ["availableTools" tool-filters] :excluded-tools ["excludedTools" tool-filters]
+           :image-generation ["imageGeneration" (object {:enabled? ["enabled" bool] :watermark? ["watermark" bool]
+                                                         :save-to-disk? ["saveToDisk" bool]})]
+           :programmatic-tool-calling ["programmaticToolCalling" (object {:enabled? ["enabled" bool]})]
            :search ["search" (object {:enabled? ["enabled" bool] :defer-threshold ["deferThreshold" nonnegative]})]
            :large-output ["largeOutput" (object {:enabled? ["enabled" bool] :max-size-bytes ["maxSizeBytes" nonnegative]
                                                  :output-directory ["outputDir" text]})]}
@@ -296,6 +303,7 @@
             :telemetry-enabled? ["telemetryEnabled" bool]
             :interactive-user? ["interactiveUser" bool] :fetch-managed-settings? ["fetchManagedSettings" bool]}
    :extensions {:enabled? ["enabled" bool] :sdk-path ["sdkPath" text]
+                :require-repository-trust? ["requireRepositoryTrust" bool]
                 :identity ["identity" (object {:source ["source" text] :name ["name" text]} [:source :name])]}
    :interaction {:commands ["commands" (declarations command)]
                  :ask-user-variant ["askUserVariant" (choice #{:legacy :elicitation})]
@@ -307,6 +315,7 @@
                  :auto-mode-recovery? [nil bool]}
    :filesystem {:additional-directories ["additionalDirectories" strings] :track-file-changes? ["trackFileChanges" bool]}
    :instructions {:directories ["directories" strings] :on-demand-discovery? ["onDemandDiscovery" bool]
+                  :include-additional-directories? ["includeAdditionalDirectories" bool]
                   :organization-text ["organizationText" text]}
    :agents {:directories ["directories" strings] :selected ["selected" text]
             :definitions ["definitions" (array-of custom-agent)]
@@ -345,8 +354,8 @@
                                     {:suppress-resume-event? ["suppressResumeEvent" bool]
                                      :allow-transcript-recovery? ["allowTranscriptRecovery" bool]
                                      :continue-pending-work? ["continuePendingWork" bool]}))
-        fields (cond-> groups
-                 create? (assoc-in [:filesystem :trust-working-directory] ["trustWorkingDirectory" (choice #{:session :user})])
+        fields (cond-> (assoc-in groups [:filesystem :trust-working-directory]
+                                 ["trustWorkingDirectory" (choice (if create? #{:session :user} #{:session}))])
                  create? (assoc-in [:instructions :refresh-custom-instructions?] ["refreshCustomInstructions" bool]))]
     (object
      (reduce-kv (fn [root group startup]
@@ -381,6 +390,7 @@
 (defn- open-params [contract client-options options]
   (let [isolated? (empty-mode? client-options)
         encoded (contract [] options)
+        session-fs (get-in options [:state :create-session-fs-provider])
         auto-recovery? (get-in options [:interaction :auto-mode-recovery?])
         memory (get-in options [:state :memory])]
     (when (and auto-recovery? (not (get-in encoded ["interaction" "requestAutoModeSwitch"])))
@@ -389,6 +399,11 @@
       (invalid! [:github :token-provider] "cannot combine with :token"))
     (when (and (contains? options :cloud) (contains? options :name))
       (invalid! [:name] "only local sessions support a name at creation"))
+    (when (and (get-in options [:filesystem :trust-working-directory])
+               (or (:cloud options) session-fs (not (util/absolute-host-path? (:working-directory options)))))
+      (invalid! [:filesystem :trust-working-directory] "requires an absolute local :working-directory"))
+    (when (and session-fs (get-in options [:instructions :include-additional-directories?]))
+      (invalid! [:instructions :include-additional-directories?] "not supported with a session filesystem"))
     (when (and (:store-memory memory) (or (not (:enabled? memory)) (:cloud options)))
       (invalid! [:state :memory :store-memory] "requires enabled memory and a local session"))
     (when (and isolated? (not (contains? (:tools options) :available-tools)))
@@ -417,10 +432,8 @@
 (defn resume-params
   "Encode initial resume options. The session ID is an argument, not an option."
   [client-options session-id session-options]
-  (-> (open-params resume-contract client-options session-options)
-      (assoc "sessionId" (identifier [:session-id] session-id))
-      ;; A resumed session can settle new permission requests manually.
-      (assoc-in ["permissions" "request"] true)))
+  (assoc (open-params resume-contract client-options session-options)
+         "sessionId" (identifier [:session-id] session-id)))
 
 (def ^:private empty-patch
   {"instructions" {"skipCustomInstructions" true} "agents" {"localDiscoveryOnly" true}

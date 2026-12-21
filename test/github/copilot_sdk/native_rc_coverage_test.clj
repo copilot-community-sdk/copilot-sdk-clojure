@@ -103,7 +103,8 @@
                                             :capabilities {:ui {:elicitation true}}
                                             :permission-mode-result {:success false :mode "manual" :reason "managed_policy"}
                                             :transcript-recovery {:invalid-line-numbers [5]}}
-                          ("session.model.switchTo" "session.log" "session.detach" "runtime.shutdown") {:success true})})))
+                          "session.model.switchTo" {:status "applied" :model-id (:model-id params)}
+                          ("session.log" "session.detach" "runtime.shutdown") {:success true})})))
       (with-redefs [host/open! (fn [_] {:in <-client :out ->client :configure-ui! (constantly nil) :close! #(.close ->client)})]
         (sdk/with-client [c {:mode :coding-agent :client-info {:application-name "rc" :integration-version ""}
                              :observability {:on-get-trace-context (constantly {:traceparent "trace-id"})}}]

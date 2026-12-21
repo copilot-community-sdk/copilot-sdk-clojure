@@ -131,6 +131,11 @@ Both JVMs need the same session store: mount the same volume or back a
 A shared service must also persist its ownership table; the example atom
 does not survive a restart.
 
+Treat session archives as source data. In addition to the transcript,
+`pr-survival-pending.json` can contain source text from before and after an
+edit. Exclude that file from uploads when the text must stay on the host.
+See the [runtime release notes](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.16).
+
 In the new JVM, authorize the caller before using `with-resumed-session`.
 For shared runtime-owned storage, use the full SDK-generated UUID from your
 ownership record, not a UUID prefix or a custom ID that looks like one.
@@ -139,7 +144,9 @@ and model catalog the session needs. The new owner gets a **new handle**:
 neither the old handle nor its live turn moves. When the hosting JVM exits,
 its loop stops. For a [pending tool or permission request](../../examples/manual_tool_resume.clj),
 resume with `:continue-pending-work? true` and answer the saved request ID
-with `respond!!`.
+with `respond!!`. To leave **new** permissions pending, also supply a
+handler that returns `{:kind :no-result}`. Reapply session-scoped directory
+trust only after checking the new host's working directory.
 
 Reading saved events with `history` or observing an open session with
 `subscribe` does not synchronize multiple live clients. That is the purpose

@@ -68,7 +68,7 @@
              {"defaultProvider" nil "models" [] "allowMultipleToolCalls" false}))
       (is (= (get (build {:events {:include-sub-agent-streaming-events? false}}) "events")
              {"includeSubAgentStreamingEvents" false}))
-      (is (= (get (build {}) "permissions") {"request" resume?}))
+      (is (= (get (build {}) "permissions") {"request" false}))
       (is (= (get (build {}) "mcp") {"envValueMode" "direct"}))
       (is (= (get (build {:github {:token ""}}) "github") {"token" ""}))
       (is (= (select-keys (build {}) ["state" "sessionFs"]) {"state" {}})))))
@@ -104,6 +104,35 @@
       (doseq [bad [nil "" [] {} "false" 0]]
         (is (= (error-path #(build {:hooks {:enable-host-hooks? bad}}))
                [:hooks :enable-host-hooks?]))))))
+
+(deftest optional-tool-discovery-and-policy-settings-are-open-only
+  (doseq [resume? [false true]]
+    (let [build #(wire (open-params resume? coding %))]
+      (doseq [[path wire-path]
+              [[[:tools :image-generation :enabled?] ["tools" "imageGeneration" "enabled"]]
+               [[:tools :image-generation :watermark?] ["tools" "imageGeneration" "watermark"]]
+               [[:tools :image-generation :save-to-disk?] ["tools" "imageGeneration" "saveToDisk"]]
+               [[:tools :programmatic-tool-calling :enabled?] ["tools" "programmaticToolCalling" "enabled"]]
+               [[:extensions :require-repository-trust?] ["extensions" "requireRepositoryTrust"]]
+               [[:instructions :include-additional-directories?] ["instructions" "includeAdditionalDirectories"]]
+               [[:policy :managed-settings :permissions :disable-bypass-permissions-mode]
+                ["policy" "managedSettings" "permissions" "disableBypassPermissionsMode"]]]]
+        (testing (pr-str [resume? path])
+          (is (= (get-in (build {}) wire-path ::absent) ::absent))
+          (doseq [flag [false true]]
+            (let [opts (assoc-in {} path flag)]
+              (is (= (get-in (build opts) wire-path) flag))
+              (is (nil? (options/open-options-patch coding opts)))))
+          (doseq [bad [nil [] 0]]
+            (is (= (error-path #(build (assoc-in {} path bad))) path)))))
+      (is (= (get (build {:tools {:image-generation {} :programmatic-tool-calling {}}}) "tools")
+             {"imageGeneration" {} "programmaticToolCalling" {}}))
+      (doseq [option [:image-generation :programmatic-tool-calling]]
+        (is (= (error-path #(build {:tools {option nil}})) [:tools option]))
+        (is (= (error-path #(build {:tools {option {:enabled true}}})) [:tools option :enabled])))
+      (is (= (error-path #(build {:instructions {:include-additional-directories? true}
+                                  :state {:create-session-fs-provider identity}}))
+             [:instructions :include-additional-directories?])))))
 
 (deftest logical-model-turn-limits
   (let [agent {:name "review" :prompt "Review the change."}
@@ -255,12 +284,23 @@
     (is (nil? (options/open-options-patch coding no-tools)))))
 
 (deftest create-and-resume-have-distinct-contracts
-  (is (= (select-keys (options/create-params coding {:name "saved" :session-id "s"
-                                                     :filesystem {:trust-working-directory :session}
+  (is (= (select-keys (options/create-params coding {:name "saved" :session-id "s" :working-directory "/project"
+                                                     :filesystem {:trust-working-directory :user}
                                                      :instructions {:refresh-custom-instructions? false}})
                       ["sessionId" "name" "filesystem" "instructions"])
-         {"sessionId" "s" "name" "saved" "filesystem" {"trustWorkingDirectory" "session"}
+         {"sessionId" "s" "name" "saved" "filesystem" {"trustWorkingDirectory" "user"}
           "instructions" {"refreshCustomInstructions" false}}))
+  (doseq [resume? [false true]]
+    (let [opts {:working-directory "/project" :filesystem {:trust-working-directory :session}}]
+      (is (= (get (wire (open-params resume? coding opts)) "filesystem") {"trustWorkingDirectory" "session"}))
+      (is (= (get (open-params resume? coding {}) "filesystem") {}))
+      (is (nil? (options/open-options-patch coding opts)))
+      (doseq [invalid [(dissoc opts :working-directory) (assoc opts :working-directory ".")
+                       (assoc opts :state {:create-session-fs-provider identity})]]
+        (is (= (error-path #(open-params resume? coding invalid)) [:filesystem :trust-working-directory])))
+      (doseq [v [nil false true "" :always]]
+        (is (= (error-path #(open-params resume? coding (assoc-in opts [:filesystem :trust-working-directory] v)))
+               [:filesystem :trust-working-directory])))))
   (is (= (select-keys (options/resume-params coding "s" {:continue-pending-work? true
                                                          :allow-transcript-recovery? false
                                                          :suppress-resume-event? false})
@@ -271,6 +311,8 @@
          {"cloud" {"repository" {"owner" "app" "name" "demo"}}}))
   (doseq [[resume? opts path] [[false {:suppress-resume-event? true} [:suppress-resume-event?]]
                                [false {:cloud {} :name "local-only"} [:name]]
+                               [false {:cloud {} :working-directory "/project" :filesystem {:trust-working-directory :session}}
+                                [:filesystem :trust-working-directory]]
                                [true {:cloud {}} [:cloud]]
                                [true {:session-id "same"} [:session-id]]
                                [true {:name "new"} [:name]]
@@ -327,6 +369,12 @@
            [coding {:github {:capi {:fusion-tier :max}}} [:github :capi :fusion-tier]]
            [coding {:github {:capi {:auto-tier "provider uncontrolled"}}} [:github :capi :auto-tier]]
            [coding {:inference {:capabilities nil}} [:inference :capabilities]]
+           [coding {:inference {:service-tier {:tier :flex}}} [:inference :service-tier]]
+           [coding {:interaction {:fusion-feedback? true}} [:interaction :fusion-feedback?]]
+           [coding {:policy {:managed-settings {:sandbox {}}}} [:policy :managed-settings :sandbox]]
+           [coding {:permissions {:park-on-autopilot-block? true}} [:permissions :park-on-autopilot-block?]]
+           [coding {:state {:max-images-retained 2}} [:state :max-images-retained]]
+           [coding {:tools {:definitions [{:name "t" :target-binding {}}]}} [:tools :definitions 0 :target-binding]]
            [coding {:permissions {:sandbox {:enabled true}}} [:permissions :sandbox]]
            [coding {:events {:on-event nil}} [:events :on-event]]
            [coding {:canvases {}} [:canvases]]]]
@@ -357,13 +405,22 @@
                   "limits" {"max_prompt_tokens" 0 "max_output_tokens" 64 "max_context_window_tokens" 128
                             "vision" {"supported_media_types" [] "max_prompt_images" 1 "max_prompt_image_size" 0}}}
         wire-tuning {"reasoningEffort" "vendor-defined" "reasoningSummary" "none" "contextTier" "long_context"}
-        switch #(wire (options/model-switch-params "s" "vendor/model" %))
+        switch #(wire (options/model-switch-params :switch "s" "vendor/model" %))
         required {"modelId" "vendor/model" "sessionId" "s"}]
     (is (= (switch {}) required))
+    (doseq [decision [:compact :cancel]]
+      (is (= (switch (assoc tuning :compaction-decision decision))
+             (merge required wire-tuning {"compactionDecision" (name decision)})))
+      (is (= (error-path #(options/model-switch-params :set "s" "m" {:compaction-decision decision}))
+             [:compaction-decision])))
+    (doseq [invalid [nil "" false true :apply "compact"]]
+      (is (= (error-path #(switch {:compaction-decision invalid})) [:compaction-decision])))
     (is (= (switch {:model-capabilities {}}) (assoc required "modelCapabilities" {})))
     (is (= (switch (assoc tuning :model-capabilities capabilities))
            (merge required wire-tuning {"modelCapabilities" expected})))
     (doseq [resume? [false true]]
+      (is (= (error-path #(open-params resume? coding {:inference {:compaction-decision :compact}}))
+             [:inference :compaction-decision]))
       (is (= (get (wire (open-params resume? coding {:inference (assoc tuning :capabilities capabilities)}))
                   "inference")
              (assoc wire-tuning "capabilities" expected))))

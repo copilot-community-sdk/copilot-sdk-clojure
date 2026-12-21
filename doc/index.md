@@ -11,6 +11,7 @@ Use the native Clojure SDK to run Copilot inside your JVM.
 | Run the demos | Use `./run-all-examples.sh --live` for the portable live suite, or `./run-all-examples.sh` for offline smoke tests. Add a demo name to run just one. See `examples/README.md`. |
 | Choose where sessions run and where tools act | [Deployment patterns](guides/deployment.md), [native runtime decision](adr/2026-11-24-native-only-runtime.md) |
 | Understand turn results and live session events | [Turn completion decision](adr/2026-11-27-turn-completion.md) |
+| Handle manual permissions and model-switch confirmation | [Explicit session decisions](adr/2026-12-21-explicit-session-decisions.md) |
 | Understand the limits of experimental session features | [Live tool replacement](adr/2026-11-29-live-tool-replacement.md), [application-owned memory](adr/2026-11-29-application-owned-memory.md) |
 | Maintain event schemas or documentation | [Code generation](codegen.md), [documentation style](style.md) |
 

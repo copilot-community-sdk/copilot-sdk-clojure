@@ -243,9 +243,10 @@ governs the API.
 
 ## What is NOT generated (yet)
 
-- RPC method names and `*Params`/`*Result` specs. The fetched and pinned
-  `api.schema.json` is available as wire evidence. Do not generate a public
-  wrapper for every runtime method; the stable in-process SDK sets the scope.
+- RPC method names and `*Params`/`*Result` specs. The pinned `api.schema.json`
+  and `runtime-contracts.schema.json` describe wire shapes, including options
+  for opening sessions. Do not generate a public wrapper for every runtime
+  method; the stable in-process SDK sets the scope.
 - The wire-key registry in `util.clj`. The current camel↔kebab conversion via
   `camel-snake-kebab` is deterministic for every key in the events schema, so
   generating a static registry is unnecessary until non-roundtripping keys

@@ -18,11 +18,11 @@
 (defn invoke [conn token kind f]
   (invoke-with [] conn token kind f))
 
-(defn current-observer [conn]
+(defn current [conn expected-kind]
   ;; A bound continuation shares its caller's worker dependency only until the callback returns.
   (some (fn [scope]
           (let [{:keys [connection-id kind]} @scope]
-            (when (and (= :observer kind) (identical? connection-id (:connection-id conn))) scope)))
+            (when (and (= expected-kind kind) (identical? connection-id (:connection-id conn))) scope)))
         *callbacks*))
 
 (defn discovery-task [conn f]

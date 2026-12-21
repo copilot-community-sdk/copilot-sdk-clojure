@@ -3,6 +3,25 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+### Changed (v2.0.16 sync)
+- Target [Microsoft Copilot SDK 2.0.16](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.16)
+  ([source snapshot](https://github.com/microsoft/copilot-sdk/commit/14faabdd6c979854d1302eb4468a48efbfb810c4)),
+  engine `1.0.129` and protocol `4`. Use the matching `2.0.16` runtime classifier.
+- **BREAKING**: Resume without a permission handler no longer leaves new
+  requests pending. To answer later with `respond!!`, register
+  `:permissions {:on-request (constantly {:kind :no-result})}` on each open.
+- **BREAKING**: `set-model!` reports `:model-switch-confirmation-required`
+  instead of success when the runtime needs consent to compact history.
+  Use `switch-model!` to inspect the result and choose `:compact` or `:cancel`.
+- Check the permission handler's host, Assisted and human approval flags.
+  `accept-assisted-approval` attributes a one-time approval to Assisted Permissions.
+- Configure image generation, programmatic tool calling, repository trust,
+  instructions from additional directories and boolean bypass restrictions
+  on create or resume. Directory trust requires an absolute local working
+  directory; only `:session` trust is valid on resume.
+- Receive configured MCP OAuth scopes, path prompt details, user-message
+  attribution, skill truncation and model failure metadata when supplied.
+
 ## [2.0.6.0] - 2026-12-03
 ### Changed (v2.0.6 sync)
 - Target [Microsoft Copilot SDK 2.0.6](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.6)

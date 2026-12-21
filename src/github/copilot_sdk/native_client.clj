@@ -302,11 +302,6 @@
         (recur))
       (finish-input! client))))
 
-(defn- absolute-path? [path]
-  (and (string? path)
-       (try (.isAbsolute (.toPath (java.io.File. ^String path)))
-            (catch java.nio.file.InvalidPathException _ false))))
-
 (defn- oauth-app-value? [s]
   ;; Node validates with ECMAScript trim(), but sends the original string.
   (and (string? s) (not (re-matches #"[\s\p{Z}\uFEFF]*" s))))
@@ -340,7 +335,7 @@
         (throw (ex-info "Invalid client plugin options" {:path [:plugins]})))
       (when (contains? plugins :builtin-directories)
         (let [paths (:builtin-directories plugins)]
-          (when-not (and (vector? paths) (every? absolute-path? paths))
+          (when-not (and (vector? paths) (every? util/absolute-host-path? paths))
             (throw (ex-info "Expected a vector of absolute host paths" {:path [:plugins :builtin-directories]}))))))
     {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins :resolve-session-fs-provider)
              (seq oauth) (update :github dissoc :client-id :client-secret)
@@ -1296,7 +1291,7 @@
 (defn- submit-turn [^Session s message admission]
   (let [request (submit s "session.sendAndWait" (options/send-params (.-id s) message) nil
                         (assoc admission :request-owner (:token (.-registration s))) true)]
-    (if-let [observer (scope/current-observer (.-connection (.-client s)))]
+    (if-let [observer (scope/current (.-connection (.-client s)) :observer)]
       (assoc request :observer-scope observer)
       request)))
 
@@ -1599,10 +1594,26 @@
     (when (.isInterrupted (Thread/currentThread))
       (throw (InterruptedException. "Interrupted while deleting the session")))))
 
-(defn set-model! [^Session s model tuning]
+(defn- model-switch-result [reply]
+  (let [result (when (map? reply)
+                 (cond-> (dissoc reply :deferred)
+                   (string? (:status reply)) (update :status #(keyword (str/replace % "_" "-")))
+                   (contains? reply :deferred) (assoc :deferred? (:deferred reply))))]
+    (when-not (spec/valid? ::specs/model-switch-result result)
+      (throw (ex-info "Invalid model switch result" {:type :invalid-model-switch-result :method "session.model.switchTo"})))
+    result))
+
+(defn change-model! [^Session s action model tuning]
   (let [method "session.model.switchTo"]
-    (operation method #(session-request s method (options/model-switch-params (.-id s) model tuning)
-                                        60000 {}) (constantly nil))))
+    (operation method
+               #(session-request s method (options/model-switch-params action (.-id s) model tuning) 60000 {})
+               (fn [reply]
+                 (let [result (model-switch-result reply)]
+                   (case action
+                     :switch result
+                     :set (when (= :confirmation-required (:status result))
+                            (throw (ex-info "Model switch requires a compaction decision"
+                                            {:type :model-switch-confirmation-required :result result})))))))))
 
 (defn- ordered-tool-request [^Session s method params opts]
   (let [c (.-client s)]

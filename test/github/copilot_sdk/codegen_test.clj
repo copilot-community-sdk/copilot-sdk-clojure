@@ -244,6 +244,7 @@
 
    "session.error"
    {:error-type "internal"
+    :retry-after-seconds 30
     :message "boom"}
 
    "session.idle"
@@ -283,6 +284,9 @@
 
    "user.message"
    {:content "hello"
+    :actor-login nil
+    :host-instructions-before [{:message-id "h1" :role "system" :content "First"}]
+    :host-instructions-after [{:message-id "h2" :role "developer" :content "Last"}]
     :attachments
     [{:type "extension_context"
       :extension-id "example.extension"
@@ -424,6 +428,7 @@
 
    "mcp.oauth_required"
    {:request-id "oauth"
+    :configured-scope "configured.read"
     :server-name "server"
     :server-url "https://mcp.example"
     :reason "initial"
@@ -547,6 +552,7 @@
 
    "permission.requested"
    {:request-id "permission-1"
+    :approval-policy {:host-auto-approval-allowed false :can-accept-assisted-approval true}
     :permission-request {:kind "memory"
                          :fact "Remember this"}
     :permission-mode "assisted"
@@ -559,7 +565,9 @@
     :result {:kind "approved"}}
 
    "session.skills_loaded"
-   {:skills []}
+   {:skills [{:name "review" :description "Review files" :source "project"
+              :user-invocable true :enabled true :truncated true}]
+    :truncation {:char-budget 15000 :total-chars 17000 :truncated-count 1}}
 
    "session.extensions_loaded"
    {:extensions []}
@@ -580,6 +588,7 @@
    ;; Stable data additions in schema 1.0.81-5.
    "model.call_failure"
    {:source "top_level"
+    :transport-failure-operation "fetch_start" :websocket-connection-reused false
     :interaction-type "conversation-agent"}
 
    "model.call_finished"
@@ -664,6 +673,17 @@
         (is (s/valid? spec-kw payload)
             (str "generated spec rejected wire payload for " event-type
                  ": " (s/explain-str spec-kw payload)))))))
+
+(deftest optional-event-fields-are-typed-when-present
+  (doseq [[event path invalid] [["user.message" [:actor-login] 1]
+                                ["user.message" [:host-instructions-before 0 :role] "user"]
+                                ["mcp.oauth_required" [:configured-scope] nil]
+                                ["permission.requested" [:approval-policy] {:host-auto-approval-allowed false}]
+                                ["permission.requested" [:approval-policy :can-accept-assisted-approval] "yes"]
+                                ["session.skills_loaded" [:truncation :truncated-count] -1]
+                                ["model.call_failure" [:websocket-connection-reused] 0]]]
+    (let [spec (keyword "github.copilot-sdk.generated.event-specs" (str event "-data"))]
+      (is (not (s/valid? spec (assoc-in (fixtures event) path invalid))) (str event " " path)))))
 
 (deftest generated-indexed-search-data-enforces-discriminated-variants
   (let [spec ::gen/session.indexed_search-data]
