@@ -88,7 +88,7 @@ These examples run by name only:
 | [session-filesystem](session_filesystem.clj) | Keep session state in a filesystem that the application provides. No account needed. |
 | [structured-output-primitive](structured_output_primitive.clj) | The same extraction as `structured-output` with `send-and-wait!!` and `h/decode-json`. |
 | [user-input-stdin](user_input_stdin.clj) | Answer the model's question with a line typed in the terminal, read before the turn starts. |
-| [permission-bash](permission_bash.clj) | **Runs a real process.** A hook allows only two demo commands in the demo directory; the permission handler approves one and rejects the other. |
+| [permission-bash](permission_bash.clj) | **Runs a real process.** A hook allows only two demo commands. The application approves the greeting only if the runtime permits host approval. |
 | [commands](commands.clj) | Define slash commands. Only a UI host dispatches them, so this file has no `-main`; the offline runner acts as the host. |
 
 ## Use your own model endpoint
@@ -97,7 +97,9 @@ These examples run by name only:
 Copilot account. [mcp-local-server](mcp_local_server.clj) lists files through a
 local Model Context Protocol (MCP) server, and
 [mcp-local-server-with-custom-tools](mcp_local_server_with_custom_tools.clj)
-passes the names to a Clojure tool. Set `COPILOT_DEMO_MODEL` to a model or
+passes the names to a Clojure tool. Both MCP examples check the runtime's
+approval policy before approving a listed tool on the application's behalf.
+Set `COPILOT_DEMO_MODEL` to a model or
 deployment that your endpoint serves, and select the endpoint:
 
 | `COPILOT_DEMO_BASE_URL` | Provider | Credential variable |
