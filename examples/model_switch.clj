@@ -19,6 +19,8 @@
       (copilot/with-session [session client {:tools {:available-tools []} :model first-model}]
         (println "Model:" first-model)
         (ask session "Remember my project name: Maple Lantern. Confirm its name.")
-        (copilot/await!! (copilot/set-model! session second-model))
-        (println "Model:" second-model)
-        (ask session "What project name did I give you? Answer with the name only.")))))
+        (let [{:keys [status deferred? model-id]} (copilot/await!! (copilot/switch-model! session second-model))]
+          (println "Switch:" status)
+          (when (and (not deferred?) (#{:applied :unchanged} status))
+            (println "Model:" model-id)
+            (ask session "What project name did I give you? Answer with the name only.")))))))

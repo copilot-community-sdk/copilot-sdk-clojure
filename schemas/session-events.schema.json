@@ -1542,6 +1542,131 @@
       "description": "Session event \"assistant.server_tool_progress\". Live progress signal for a provider-hosted server tool (e.g. hosted web search) while it runs, before the finalized serverTools envelope lands on the terminal assistant.message",
       "title": "AssistantServerToolProgressEvent"
     },
+    "AssistantServiceTierWaitData": {
+      "type": "object",
+      "properties": {
+        "turnId": {
+          "type": "string",
+          "description": "Identifier of the turn whose model request is waiting"
+        },
+        "model": {
+          "type": "string",
+          "description": "Model identifier used for the refused request"
+        },
+        "serviceTier": {
+          "type": "string",
+          "description": "Service tier the runtime will retry",
+          "examples": [
+            "flex"
+          ]
+        },
+        "retryAfterSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds the runtime waits before retrying"
+        },
+        "remainingBudgetSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds of the service-tier wait budget left after this wait"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "One-based number of this capacity wait within the model request"
+        },
+        "discardedMessageIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Message ids of output from the refused attempt that clients should discard"
+        },
+        "discardedReasoningIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Reasoning ids from the refused attempt that clients should discard"
+        }
+      },
+      "required": [
+        "turnId",
+        "serviceTier",
+        "retryAfterSeconds",
+        "remainingBudgetSeconds",
+        "attempt"
+      ],
+      "additionalProperties": false,
+      "description": "An ephemeral wait before retrying a model request after a service-tier capacity refusal. This event is experimental and is not persisted.",
+      "title": "AssistantServiceTierWaitData"
+    },
+    "AssistantServiceTierWaitEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "assistant.service_tier_wait",
+          "description": "Type discriminator. Always \"assistant.service_tier_wait\"."
+        },
+        "data": {
+          "$ref": "#/definitions/AssistantServiceTierWaitData",
+          "description": "An ephemeral wait before retrying a model request after a service-tier capacity refusal. This event is experimental and is not persisted."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"assistant.service_tier_wait\". An ephemeral wait before retrying a model request after a service-tier capacity refusal. This event is experimental and is not persisted.",
+      "title": "AssistantServiceTierWaitEvent",
+      "stability": "experimental"
+    },
     "AssistantStreamingDeltaData": {
       "type": "object",
       "properties": {
@@ -2239,6 +2364,11 @@
           "type": "boolean",
           "description": "Whether Auto mode was selected for this model call"
         },
+        "routedAutoTier": {
+          "type": "string",
+          "description": "Auto tier the Auto router routed this call on: the requested tier, or the default it applied when none was requested. Absent for non-Auto calls and when the router did not report one.",
+          "visibility": "internal"
+        },
         "maxPromptTokens": {
           "type": "integer",
           "minimum": 0,
@@ -2684,7 +2814,7 @@
           "properties": {
             "reason": {
               "type": "string",
-              "description": "Machine-readable exclusion reason. Current runtimes emit `managed-approval-required`, `sandbox-bypass`, `extension-permission-access`, `action-too-long`, `credential-minting`, `credential-exposure`, `authorization-history-incomplete`, `path-not-authorized`, or `content-excluded`; consumers must tolerate future strings."
+              "description": "Machine-readable exclusion reason. Current runtimes emit `managed-approval-required`, `sandbox-bypass`, `extension-permission-access`, `action-too-long`, `credential-minting`, `credential-exposure`, `authorization-history-incomplete`, `path-not-authorized`, `content-excluded`, or `unrepresentable-path`; consumers must tolerate future strings."
             },
             "status": {
               "type": "string",
@@ -2887,7 +3017,7 @@
         },
         "data": {
           "type": "string",
-          "description": "Base64-encoded content. Present on input and for external consumers; replaced by an internal `assetId` reference in persisted events when interned to a content-addressed asset.",
+          "description": "Base64-encoded content. Present on input and for external consumers; replaced by an `assetId` reference in persisted events when interned to a content-addressed asset. A history read with binaryReferences 'keep' returns that reference without data.",
           "contentEncoding": "base64"
         },
         "mimeType": {
@@ -2900,12 +3030,12 @@
         },
         "assetId": {
           "type": "string",
-          "description": "Internal: content-addressed id of the session.binary_asset event holding this attachment's model-facing bytes (e.g. \"sha256:...\"). Absent externally."
+          "description": "Content-addressed id of the session.binary_asset record holding this attachment's model-facing bytes (e.g. \"sha256:...\"). Present in persisted events and in history reads with binaryReferences 'keep', which omit data; read the bytes with sessions.readBinaryAsset. Absent from other external reads, which return data instead."
         },
         "byteLength": {
           "type": "integer",
           "minimum": 0,
-          "description": "Internal: decoded byte length of the attachment's model-facing bytes. Absent externally."
+          "description": "Decoded byte length of the attachment's model-facing bytes. Present alongside assetId."
         },
         "omittedReason": {
           "$ref": "#/definitions/OmittedBinaryOmittedReason",
@@ -2983,6 +3113,11 @@
           "type": "string",
           "format": "date-time",
           "description": "ISO 8601 timestamp captured by the runtime when the push was accepted"
+        },
+        "sensitivityLabel": {
+          "$ref": "#/definitions/SensitivityLabel",
+          "description": "Optional provider-reported sensitivity label. Attachment metadata only; never included in model context or used for access control.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -3958,11 +4093,11 @@
         },
         "fallback": {
           "type": "boolean",
-          "description": "Whether the router fell back to the standard Auto selection"
+          "description": "Whether routing fell back to the standard Auto selection or a degraded Fusion fallback model"
         },
         "fallbackReason": {
           "type": "string",
-          "description": "Server-provided reason for falling back, when available"
+          "description": "Reason for falling back, when available (for example, a server-provided Auto fallback reason or `static_context_budget` for Fusion static-context fallback)"
         },
         "selectionReason": {
           "type": "string",
@@ -3989,13 +4124,18 @@
         "hasImage": {
           "type": "boolean",
           "description": "Whether the routed prompt contained an image"
+        },
+        "escalation": {
+          "$ref": "#/definitions/EscalationAvailability",
+          "description": "Pre-minted escalation availability metadata for this routed turn, when supplied by CAPI.",
+          "stability": "experimental"
         }
       },
       "required": [
         "chosenModel"
       ],
       "additionalProperties": false,
-      "description": "Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection; selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability.",
+      "description": "Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection, or when a degraded Fusion fallback occurs (even if chosenModel matches the previously published model); selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability.",
       "title": "AutoModeResolvedData",
       "stability": "experimental"
     },
@@ -4048,7 +4188,7 @@
         },
         "data": {
           "$ref": "#/definitions/AutoModeResolvedData",
-          "description": "Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection; selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability."
+          "description": "Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection, or when a degraded Fusion fallback occurs (even if chosenModel matches the previously published model); selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability."
         }
       },
       "required": [
@@ -4059,7 +4199,7 @@
         "data"
       ],
       "additionalProperties": false,
-      "description": "Session event \"session.auto_mode_resolved\". Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection; selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability.",
+      "description": "Session event \"session.auto_mode_resolved\". Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection, or when a degraded Fusion fallback occurs (even if chosenModel matches the previously published model); selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability.",
       "title": "AutoModeResolvedEvent",
       "stability": "experimental"
     },
@@ -6418,7 +6558,7 @@
         },
         "deadlinePolicy": {
           "type": "string",
-          "description": "Deadline policy bounding the summarizer, such as \"fixed\" or \"progress_aware\"",
+          "description": "Deadline policy bounding the summarizer: \"progress_aware\". Events from older runtimes may report \"fixed\"",
           "visibility": "internal"
         },
         "deadlineLimitMs": {
@@ -6507,9 +6647,44 @@
           "description": "Historical reasoning items stripped from the summarizer input when it was shrunk. Absent unless the input was shrunk.",
           "visibility": "internal"
         },
+        "contextLimitShrinkCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Times a summarizer request rejected for exceeding the context limit was retried with a smaller history. Absent when none was.",
+          "visibility": "internal"
+        },
+        "contextLimitOmittedToolOutputs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Older tool outputs replaced with a placeholder in a summarizer retry after a context-limit rejection. Absent unless any were.",
+          "visibility": "internal"
+        },
         "failureOperation": {
           "type": "string",
-          "description": "Step whose failure ended the compaction before or after its summarizer request: \"session_read\", \"auth_hydration\", \"model_resolution\", \"context_breakdown\", \"token_limit\", \"start_publication\", \"pre_compact_hook\", \"output_hydration\", \"auth_missing\", \"agent_context_missing\", \"summarizer_setup\", \"summary_parse\", \"plan_read\", \"history_write\" or \"background_apply\". Absent when the summarizer request itself failed, or nothing failed.",
+          "description": "Step whose failure ended the compaction before or after its summarizer request: \"session_read\", \"auth_hydration\", \"model_resolution\", \"context_breakdown\", \"token_limit\", \"start_publication\", \"pre_compact_hook\", \"output_hydration\", \"auth_missing\", \"agent_context_missing\", \"summarizer_setup\", \"summarizer_admission\", \"summary_parse\", \"plan_read\", \"history_write\", \"background_apply\" or \"checkpoint_boundary\". Absent when the summarizer request itself failed, or nothing failed.",
+          "visibility": "internal"
+        },
+        "summarizerSetupStage": {
+          "type": "string",
+          "description": "Bounded stage of a failed local summarizer setup. Absent for other compaction outcomes.",
+          "visibility": "internal"
+        },
+        "admissionInputTokens": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Estimated input tokens evaluated by the final summarizer pre-dispatch admission check. Absent when no admission check ran.",
+          "visibility": "internal"
+        },
+        "admissionLimitTokens": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Input token limit enforced by the final summarizer pre-dispatch admission check. Absent when no admission check ran.",
+          "visibility": "internal"
+        },
+        "admissionOutputReserveTokens": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Output tokens reserved by the final summarizer pre-dispatch admission check. Absent when unavailable.",
           "visibility": "internal"
         }
       },
@@ -8325,11 +8500,11 @@
         },
         "errorType": {
           "type": "string",
-          "description": "Category of error (e.g., \"authentication\", \"authorization\", \"policy\", \"quota\", \"rate_limit\", \"context_limit\", \"query\")"
+          "description": "Category of error (e.g., \"authentication\", \"authorization\", \"policy\", \"quota\", \"rate_limit\", \"capacity\", \"context_limit\", \"query\")"
         },
         "errorCode": {
           "type": "string",
-          "description": "Optional fine-grained runtime or Copilot API classification; an extensible string, not a closed enum. May be absent; clients must tolerate unknown values. Runtime-local codes include `ai_credit_soft_cap_exhausted` (`errorType: \"session_limits\"`) and `no_account` (`errorType: \"authentication\"`): the session has no account, or no credential resolves for its account, so no request was sent. Session RPC rejections for the same state carry `no_account` in their error data. Policy codes include `misalignment_policy_violation` and `cyber_policy`. CAPI rate limits normalize missing or unknown codes to `rate_limited`; recognized codes also include `user_model_rate_limited`, `user_global_rate_limited`, `user_weekly_rate_limited`, and `integration_rate_limited`. HTTP 402 quota failures forward upstream codes, including unknown values, or omit the field if no code is available. Other terminal CAPI query failures expose only reviewed codes. Direct BYOK provider codes use providerErrorCode instead. A code alone does not define remediation or retry policy."
+          "description": "Optional fine-grained runtime or Copilot API classification; an extensible string, not a closed enum. May be absent; clients must tolerate unknown values. Runtime-local codes include `ai_credit_soft_cap_exhausted` (`errorType: \"session_limits\"`) and `no_account` (`errorType: \"authentication\"`): the session has no account, or no credential resolves for its account, so no request was sent. Session RPC rejections for the same state carry `no_account` in their error data. Policy codes include `misalignment_policy_violation` and `cyber_policy`. `flex_capacity_unavailable` (`errorType: \"capacity\"`) means the flex service tier had no capacity within the session's wait budget; the service-tier preference is unchanged. CAPI rate limits normalize missing or unknown codes to `rate_limited`; recognized codes also include `user_model_rate_limited`, `user_global_rate_limited`, `user_weekly_rate_limited`, and `integration_rate_limited`. HTTP 402 quota failures forward upstream codes, including unknown values, or omit the field if no code is available. Other terminal CAPI query failures expose only reviewed codes. Direct BYOK provider codes use providerErrorCode instead. A code alone does not define remediation or retry policy."
         },
         "providerErrorCode": {
           "type": "string",
@@ -8384,6 +8559,11 @@
         "dlpBlock": {
           "$ref": "#/definitions/DlpBlockKind",
           "description": "Typed DLP block, set only when providerErrorCode is a known DLP code. Classified from the exact code, never from the message or HTTP status. Other provider codes remain in providerErrorCode."
+        },
+        "retryAfterSeconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds the provider suggested waiting before retrying, when it supplied one. Set on `errorCode: \"flex_capacity_unavailable\"` when the flex service tier had no capacity within the wait budget."
         }
       },
       "required": [
@@ -8456,6 +8636,87 @@
       "additionalProperties": false,
       "description": "Session event \"session.error\". Session error details for timeline display. Request-correlated completion RPC failures carry the terminal error's same fields in their error data, with stack and completionEventId. errorCode is an optional runtime or Copilot API classification, not a closed enum; clients must tolerate unknown values. CAPI HTTP 429 normalizes missing or unknown codes to rate_limited, while HTTP 402 forwards upstream codes or omits an absent code. Direct BYOK provider codes use the separate providerErrorCode field. A code alone does not define remediation or retry policy.",
       "title": "ErrorEvent"
+    },
+    "EscalationAvailability": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "boolean",
+          "description": "Whether escalation is available for this turn."
+        },
+        "target": {
+          "$ref": "#/definitions/EscalationTarget",
+          "description": "Validated escalation target that will run when available."
+        },
+        "unavailableReason": {
+          "type": "string",
+          "description": "Machine-readable reason why escalation is unavailable (e.g. `already_at_ceiling`, `non_solo_pattern`, `uncarded_model`, `no_eligible_target`)."
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "additionalProperties": false,
+      "description": "Whether the user can escalate the current Auto or Fusion turn to a stronger pre-minted model or plan.",
+      "title": "EscalationAvailability",
+      "stability": "experimental"
+    },
+    "EscalationTarget": {
+      "type": "object",
+      "properties": {
+        "modelId": {
+          "type": "string",
+          "description": "Concrete primary model ID for the escalated target."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "description": "Planned reasoning effort for the escalated target model, when applicable."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Fusion orchestration pattern planned for escalation (e.g. `cascade` or `solo`), omitted for single-model Auto escalation."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/EscalationTargetStep",
+            "description": "A planned step in a multi-model Fusion escalation target."
+          },
+          "description": "Ordered list of planned steps for a Fusion escalation target (describing planned roles, models, and efforts, not a guarantee every step ran), omitted for single-model Auto escalation."
+        }
+      },
+      "required": [
+        "modelId"
+      ],
+      "additionalProperties": false,
+      "description": "Validated model or Fusion workflow plan that escalation targets.",
+      "title": "EscalationTarget",
+      "stability": "experimental"
+    },
+    "EscalationTargetStep": {
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "description": "Role of this step within the Fusion escalation plan (e.g. `generation`, `judge`, `repair`, `critic`)."
+        },
+        "modelId": {
+          "type": "string",
+          "description": "Concrete model ID assigned to this step."
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "description": "Planned reasoning effort for this step, when applicable."
+        }
+      },
+      "required": [
+        "role",
+        "modelId"
+      ],
+      "additionalProperties": false,
+      "description": "A planned step in a multi-model Fusion escalation target.",
+      "title": "EscalationTargetStep",
+      "stability": "experimental"
     },
     "ExitPlanModeAction": {
       "type": "string",
@@ -9509,7 +9770,7 @@
         },
         "outcome": {
           "type": "string",
-          "description": "Stable aggregate outcome. Phase-free Single reports completed, failed, or cancelled; staged patterns emit this event only on successful or degraded completion."
+          "description": "Stable aggregate outcome. Phase-free Single reports completed, degraded, failed, or cancelled; staged patterns emit this event only on successful or degraded completion."
         },
         "finalSourcePhaseId": {
           "type": [
@@ -9623,7 +9884,7 @@
         "durationMs"
       ],
       "additionalProperties": false,
-      "description": "Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, failed, or cancelled; staged patterns emit this event only on successful or degraded completion.",
+      "description": "Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, degraded, failed, or cancelled; staged patterns emit this event only on successful or degraded completion.",
       "title": "FusionCompletedData",
       "stability": "experimental"
     },
@@ -9676,7 +9937,7 @@
         },
         "data": {
           "$ref": "#/definitions/FusionCompletedData",
-          "description": "Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, failed, or cancelled; staged patterns emit this event only on successful or degraded completion."
+          "description": "Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, degraded, failed, or cancelled; staged patterns emit this event only on successful or degraded completion."
         }
       },
       "required": [
@@ -9687,7 +9948,7 @@
         "data"
       ],
       "additionalProperties": false,
-      "description": "Session event \"session.fusion_completed\". Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, failed, or cancelled; staged patterns emit this event only on successful or degraded completion.",
+      "description": "Session event \"session.fusion_completed\". Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, degraded, failed, or cancelled; staged patterns emit this event only on successful or degraded completion.",
       "title": "FusionCompletedEvent",
       "stability": "experimental"
     },
@@ -9731,6 +9992,360 @@
       "additionalProperties": false,
       "stability": "experimental"
     },
+    "FusionFeedbackCompletedData": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Runtime-owned request identity, scoped to this session activation."
+        },
+        "reason": {
+          "$ref": "#/definitions/FusionFeedbackReason",
+          "description": "User-initiated change that prompted this request."
+        },
+        "modelChangeEventId": {
+          "type": "string",
+          "description": "Model-change event that prompted the request; absent when a tier selection prompted it\nbefore the next prompt applied that tier."
+        },
+        "previousAutoTier": {
+          "type": "string",
+          "description": "Auto tier before the change, when known."
+        },
+        "autoTier": {
+          "type": "string",
+          "description": "Auto tier after the change, when known."
+        },
+        "newModel": {
+          "type": "string",
+          "description": "Selected model after the change, when known."
+        },
+        "resolvedModel": {
+          "type": "string",
+          "description": "Concrete model resolved for the change, when known."
+        },
+        "response": {
+          "$ref": "#/definitions/FusionFeedbackResponse",
+          "description": "Rating accepted exactly once for this request; written detail is a separate event."
+        }
+      },
+      "required": [
+        "requestId",
+        "reason",
+        "response"
+      ],
+      "additionalProperties": false,
+      "description": "Live-only accepted rating with the original request's authoritative context.",
+      "stability": "experimental"
+    },
+    "FusionFeedbackCompletedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.fusion_feedback_completed",
+          "description": "Type discriminator. Always \"session.fusion_feedback_completed\"."
+        },
+        "data": {
+          "$ref": "#/definitions/FusionFeedbackCompletedData",
+          "description": "Live-only accepted rating with the original request's authoritative context."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.fusion_feedback_completed\". Live-only accepted rating with the original request's authoritative context.",
+      "title": "FusionFeedbackCompletedEvent",
+      "stability": "experimental"
+    },
+    "FusionFeedbackDetailSubmittedData": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Runtime-owned request identity, scoped to this session activation."
+        },
+        "reason": {
+          "$ref": "#/definitions/FusionFeedbackReason",
+          "description": "User-initiated change that prompted this request."
+        },
+        "modelChangeEventId": {
+          "type": "string",
+          "description": "Model-change event that prompted the request; absent when a tier selection prompted it\nbefore the next prompt applied that tier."
+        },
+        "previousAutoTier": {
+          "type": "string",
+          "description": "Auto tier before the change, when known."
+        },
+        "autoTier": {
+          "type": "string",
+          "description": "Auto tier after the change, when known."
+        },
+        "newModel": {
+          "type": "string",
+          "description": "Selected model after the change, when known."
+        },
+        "resolvedModel": {
+          "type": "string",
+          "description": "Concrete model resolved for the change, when known."
+        },
+        "detail": {
+          "type": "string",
+          "description": "User-authored detail, permitted only in restricted telemetry properties."
+        }
+      },
+      "required": [
+        "requestId",
+        "reason",
+        "detail"
+      ],
+      "additionalProperties": false,
+      "description": "Live-only written detail for an accepted negative rating; never persisted or replayed.",
+      "stability": "experimental"
+    },
+    "FusionFeedbackDetailSubmittedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.fusion_feedback_detail_submitted",
+          "description": "Type discriminator. Always \"session.fusion_feedback_detail_submitted\"."
+        },
+        "data": {
+          "$ref": "#/definitions/FusionFeedbackDetailSubmittedData",
+          "description": "Live-only written detail for an accepted negative rating; never persisted or replayed."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.fusion_feedback_detail_submitted\". Live-only written detail for an accepted negative rating; never persisted or replayed.",
+      "title": "FusionFeedbackDetailSubmittedEvent",
+      "stability": "experimental"
+    },
+    "FusionFeedbackReason": {
+      "type": "string",
+      "enum": [
+        "left_fusion",
+        "switched_tier"
+      ],
+      "description": "User-initiated change that prompted Fusion feedback.",
+      "title": "FusionFeedbackReason",
+      "x-enumDescriptions": {
+        "left_fusion": "The user switched from Fusion to a concrete model.",
+        "switched_tier": "The user changed Fusion tiers."
+      }
+    },
+    "FusionFeedbackRequestedData": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "Runtime-owned request identity, scoped to this session activation."
+        },
+        "reason": {
+          "$ref": "#/definitions/FusionFeedbackReason",
+          "description": "User-initiated change that prompted this request."
+        },
+        "modelChangeEventId": {
+          "type": "string",
+          "description": "Model-change event that prompted the request; absent when a tier selection prompted it\nbefore the next prompt applied that tier."
+        },
+        "previousAutoTier": {
+          "type": "string",
+          "description": "Auto tier before the change, when known."
+        },
+        "autoTier": {
+          "type": "string",
+          "description": "Auto tier after the change, when known."
+        },
+        "newModel": {
+          "type": "string",
+          "description": "Selected model after the change, when known."
+        },
+        "resolvedModel": {
+          "type": "string",
+          "description": "Concrete model resolved for the change, when known."
+        }
+      },
+      "required": [
+        "requestId",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "description": "Live-only invitation to rate Fusion, not evidence that a client displayed it.",
+      "stability": "experimental"
+    },
+    "FusionFeedbackRequestedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.fusion_feedback_requested",
+          "description": "Type discriminator. Always \"session.fusion_feedback_requested\"."
+        },
+        "data": {
+          "$ref": "#/definitions/FusionFeedbackRequestedData",
+          "description": "Live-only invitation to rate Fusion, not evidence that a client displayed it."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.fusion_feedback_requested\". Live-only invitation to rate Fusion, not evidence that a client displayed it.",
+      "title": "FusionFeedbackRequestedEvent",
+      "stability": "experimental"
+    },
+    "FusionFeedbackResponse": {
+      "type": "string",
+      "enum": [
+        "positive",
+        "negative"
+      ],
+      "description": "User's rating of the Fusion experience.",
+      "title": "FusionFeedbackResponse",
+      "x-enumDescriptions": {
+        "positive": "The experience was good.",
+        "negative": "The experience was bad."
+      }
+    },
     "FusionFollowUpAction": {
       "type": "string",
       "enum": [
@@ -9764,6 +10379,112 @@
       "additionalProperties": false,
       "description": "Durable server recommendation for subsequent HydraFusion turns.",
       "title": "FusionFollowUpRecommendation",
+      "stability": "experimental"
+    },
+    "FusionFollowUpStartedData": {
+      "type": "object",
+      "properties": {
+        "fusionId": {
+          "type": "string",
+          "description": "Identifier of the HydraFusion turn; any phase the follow-up runs uses the same id."
+        },
+        "turnKind": {
+          "$ref": "#/definitions/FusionTurnKind",
+          "description": "Kind of turn the follow-up runs."
+        },
+        "syntheticModel": {
+          "type": "string",
+          "description": "Synthetic HydraFusion model selected for the session."
+        },
+        "policy": {
+          "type": "string",
+          "description": "HydraFusion routing policy of the session."
+        },
+        "model": {
+          "type": "string",
+          "description": "Concrete model the follow-up runs on."
+        },
+        "previousPattern": {
+          "$ref": "#/definitions/FusionPattern",
+          "description": "Pattern of the routed turn that bound the model, when known."
+        }
+      },
+      "required": [
+        "fusionId",
+        "turnKind",
+        "model"
+      ],
+      "additionalProperties": false,
+      "description": "Experimental transient signal that a HydraFusion session turn runs directly on the concrete model bound by an earlier routed turn, without routing.",
+      "title": "FusionFollowUpStartedData",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "FusionFollowUpStartedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.fusion_follow_up_started",
+          "description": "Type discriminator. Always \"session.fusion_follow_up_started\"."
+        },
+        "data": {
+          "$ref": "#/definitions/FusionFollowUpStartedData",
+          "description": "Experimental transient signal that a HydraFusion session turn runs directly on the concrete model bound by an earlier routed turn, without routing."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.fusion_follow_up_started\". Experimental transient signal that a HydraFusion session turn runs directly on the concrete model bound by an earlier routed turn, without routing.",
+      "title": "FusionFollowUpStartedEvent",
+      "visibility": "internal",
       "stability": "experimental"
     },
     "FusionHandoffData": {
@@ -10440,6 +11161,16 @@
           "type": "number",
           "minimum": 0,
           "description": "Elapsed time in milliseconds required to resolve and validate the route."
+        },
+        "escalation": {
+          "$ref": "#/definitions/EscalationAvailability",
+          "description": "Pre-minted escalation availability metadata for this Fusion turn, when supplied by CAPI.",
+          "stability": "experimental"
+        },
+        "routerArm": {
+          "type": "string",
+          "description": "Router A/B/C arm CAPI reported routing the plan with: control (CAPI prod routing), decisions (the Decisions router) or rl (the RL router). Absent when CAPI did not report a known arm, for a route not planned by CAPI, and in older events.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -10521,6 +11252,108 @@
       "additionalProperties": false,
       "description": "Session event \"session.fusion_resolved\". Experimental durable validated HydraFusion route and turn policy. An empty phase plan with pattern single runs an ordinary streaming turn, without phase or commit events.",
       "title": "FusionResolvedEvent",
+      "stability": "experimental"
+    },
+    "FusionRouteContextPreparedData": {
+      "type": "object",
+      "properties": {
+        "fusionId": {
+          "type": "string",
+          "description": "Identifier of the HydraFusion turn."
+        },
+        "constituentsMs": {
+          "type": "number",
+          "minimum": 0,
+          "format": "duration",
+          "description": "Elapsed time in milliseconds spent resolving executable constituent models for the Fusion policy."
+        },
+        "routeContextMeasureMs": {
+          "type": "number",
+          "minimum": 0,
+          "format": "duration",
+          "description": "Elapsed time in milliseconds spent measuring pending-turn context in prepare_route_context."
+        },
+        "routeCompactionMs": {
+          "type": "number",
+          "minimum": 0,
+          "format": "duration",
+          "description": "Elapsed time in milliseconds spent in blocking model-switch compaction in prepare_route_context."
+        }
+      },
+      "required": [
+        "fusionId"
+      ],
+      "additionalProperties": false,
+      "description": "Experimental transient signal carrying pre-user-message HydraFusion phase durations (constituent resolution, route context measurement, and blocking model-switch compaction) for telemetry.",
+      "title": "FusionRouteContextPreparedData",
+      "visibility": "internal",
+      "stability": "experimental"
+    },
+    "FusionRouteContextPreparedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.fusion_route_context_prepared",
+          "description": "Type discriminator. Always \"session.fusion_route_context_prepared\"."
+        },
+        "data": {
+          "$ref": "#/definitions/FusionRouteContextPreparedData",
+          "description": "Experimental transient signal carrying pre-user-message HydraFusion phase durations (constituent resolution, route context measurement, and blocking model-switch compaction) for telemetry."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.fusion_route_context_prepared\". Experimental transient signal carrying pre-user-message HydraFusion phase durations (constituent resolution, route context measurement, and blocking model-switch compaction) for telemetry.",
+      "title": "FusionRouteContextPreparedEvent",
+      "visibility": "internal",
       "stability": "experimental"
     },
     "FusionRouteFailedData": {
@@ -11330,6 +12163,44 @@
       "description": "Session event \"hook.start\". Hook invocation start details including type and input data",
       "title": "HookStartEvent"
     },
+    "HostInstructionData": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string",
+          "description": "Identifier returned by `session.sendMessages`."
+        },
+        "role": {
+          "$ref": "#/definitions/HostInstructionRole",
+          "description": "Model-facing role of the instruction."
+        },
+        "content": {
+          "type": "string",
+          "description": "Instruction text, as supplied by the host."
+        }
+      },
+      "required": [
+        "messageId",
+        "role",
+        "content"
+      ],
+      "additionalProperties": false,
+      "description": "A stored instruction supplied by the owning host. It is not a user message or fixed session policy.",
+      "title": "HostInstructionData"
+    },
+    "HostInstructionRole": {
+      "type": "string",
+      "enum": [
+        "system",
+        "developer"
+      ],
+      "description": "Model-facing role of an instruction supplied by the owning host.",
+      "title": "HostInstructionRole",
+      "x-enumDescriptions": {
+        "system": "System instruction supplied by the owning host.",
+        "developer": "Developer instruction supplied by the owning host."
+      }
+    },
     "HumanResponseActor": {
       "type": "string",
       "enum": [
@@ -11376,6 +12247,11 @@
         "response": {
           "$ref": "#/definitions/HumanResponseRecordedResponse",
           "description": "Typed request and response payload."
+        },
+        "predicted": {
+          "type": "boolean",
+          "description": "True when Next Action Prediction answered for the user in autopilot mode, so a client can show the answer as its assistant's.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -12498,6 +13374,14 @@
     "InfoData": {
       "type": "object",
       "properties": {
+        "reasoningReplayRemovals": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Opaque item identities removed from future reasoning replay at this boundary.",
+          "visibility": "internal"
+        },
         "providerRouting": {
           "description": "Credential-free provider routing policy applied at this configuration boundary.",
           "x-opaque-json": true,
@@ -13297,6 +14181,14 @@
           "$ref": "#/definitions/PolicyHelperFailure",
           "description": "The latest unresolved Policy Helper failure for this exact policy context. It remains present across retained-policy refresh failures and clears only after fresh success or authoritative removal."
         },
+        "policyHelperDiagnostics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/PolicyHelperDiagnostic",
+            "description": "One user-facing notice a Policy Helper reported with a successful result. Diagnostics never change which managed settings apply. Helper-authored text and links are bounded but untrusted; render text as plain text and keep it and links out of host logs, mirrors, and telemetry. Never execute it or add it to model context."
+          },
+          "description": "User-facing warnings the Policy Helper reported with the helper-derived policy in this snapshot. Read only when policyHelperCapabilities.diagnostics is true. Diagnostics never change which managed settings apply."
+        },
         "policyHelperCapabilities": {
           "$ref": "#/definitions/PolicyHelperCapabilities",
           "description": "Explicit Policy Helper structured-failure and recheck capabilities supported by this runtime."
@@ -14083,6 +14975,10 @@
         "staticClientConfig": {
           "$ref": "#/definitions/McpOauthRequiredStaticClientConfig",
           "description": "Static OAuth client configuration, if the server specifies one"
+        },
+        "configuredScope": {
+          "type": "string",
+          "description": "Space-delimited OAuth scopes configured for the server, used when the server challenge omits scope"
         },
         "wwwAuthenticateParams": {
           "$ref": "#/definitions/McpOauthWWWAuthenticateParams",
@@ -15239,6 +16135,48 @@
           "$ref": "#/definitions/ModelCallFailureKind",
           "description": "Whether the failure originated from an API response or the request transport"
         },
+        "transportErrorKind": {
+          "type": "string",
+          "description": "Content-free cause of this attempt's transport failure, such as timeout, dns, tls, connection_reset, or unknown. Absent for API failures and older runtimes. New cause labels can be added."
+        },
+        "transportErrorPhase": {
+          "type": "string",
+          "description": "Operation that failed on this attempt: connect, send, read, or unknown. Not the user's turn phase or an earlier fallback's operation. Absent for API failures and older runtimes."
+        },
+        "transportErrorOrigin": {
+          "type": "string",
+          "description": "Component that failed, reported as a fixed diagnostic label. Absent for API failures and older runtimes."
+        },
+        "transportProtocolReason": {
+          "type": "string",
+          "description": "Content-free origin of a Messages HTTP protocol failure, such as event_accumulation, stream_finalization, response_body_missing, response_json_invalid, or unknown. Absent for unrelated failures and older runtimes."
+        },
+        "transportFailureClass": {
+          "type": "string",
+          "description": "Typed transport failure class: configuration, connection, timeout, or incomplete_stream. Absent for API failures and older runtimes."
+        },
+        "transportFailureOperation": {
+          "type": "string",
+          "description": "Runtime operation that failed, reported as a fixed diagnostic label. fetch_start includes waiting for response headers and does not imply a TCP connect failure. Absent for API failures and older runtimes."
+        },
+        "transportNetworkErrorCode": {
+          "type": "string",
+          "description": "Allowlisted network error code recognized on this attempt. Absent when no code is recognized or for older runtimes."
+        },
+        "transportConnectStage": {
+          "type": "boolean",
+          "description": "Whether the existing transport classifier identifies connection establishment as the failure stage. Absent for API failures and older runtimes."
+        },
+        "runtimeRequestId": {
+          "type": "string",
+          "description": "Runtime-generated outgoing first-party request identifier for transport-failure telemetry. Never a configured client value or a response-header value.",
+          "visibility": "internal"
+        },
+        "responseIdsFromGitHub": {
+          "type": "boolean",
+          "description": "Whether the runtime received this transport failure's response identifiers directly from GitHub, without a caller-supplied request handler.",
+          "visibility": "internal"
+        },
         "requestBodyBytes": {
           "type": "integer",
           "minimum": 0,
@@ -15313,6 +16251,22 @@
         "websocketFallbackStartedThisCall": {
           "type": "boolean",
           "description": "Whether the HTTP fallback started during this model call, rather than being inherited from an earlier call"
+        },
+        "websocketAttemptDisposition": {
+          "type": "string",
+          "description": "Recovery action taken for this failed physical WebSocket attempt, such as stale_reconnect, lost_turn_retry, http_fallback, or returned. Absent for non-WebSocket calls, HTTP fallbacks, attempts without a WebSocket attempt record, and older runtimes. New disposition labels can be added."
+        },
+        "websocketConnectionReused": {
+          "type": "boolean",
+          "description": "Whether this failed physical WebSocket attempt reused an existing connection. Absent for non-WebSocket calls, HTTP fallbacks, attempts without a WebSocket attempt record, and older runtimes."
+        },
+        "websocketSawResponseCreated": {
+          "type": "boolean",
+          "description": "Whether the provider sent a response.created frame before this physical WebSocket attempt failed. Absent for non-WebSocket calls, HTTP fallbacks, attempts without a WebSocket attempt record, and older runtimes."
+        },
+        "websocketStreamedToConsumer": {
+          "type": "boolean",
+          "description": "Whether any response chunk had already been forwarded to the consumer before this physical WebSocket attempt failed. Absent for non-WebSocket calls, HTTP fallbacks, attempts without a WebSocket attempt record, and older runtimes."
         },
         "maxPromptTokens": {
           "type": "integer",
@@ -16124,6 +17078,11 @@
         "autoTierManaged": {
           "type": "boolean",
           "description": "True when autoTier is a managed-policy default. Omitted for user-authored and legacy values."
+        },
+        "serviceTier": {
+          "$ref": "#/definitions/ServiceTierOptions",
+          "description": "Service tier preference after the model configuration change. Omitted when the session has no preference or in older session histories.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -16451,6 +17410,231 @@
       "description": "Session event \"session.mode_notice_delivered\". Records that a mode transition notice reached the model so cache-stable mode tools can remain offered across resume.",
       "title": "ModeNoticeDeliveredEvent"
     },
+    "NextActionPredictionChangedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "const": true,
+          "description": "Always true for events that are transient and not persisted to the session event log on disk."
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "next_action_prediction.changed",
+          "description": "Type discriminator. Always \"next_action_prediction.changed\"."
+        },
+        "data": {
+          "$ref": "#/definitions/NextActionPredictionSnapshot",
+          "description": "Current memory-only suggestions; keep the snapshot with the highest (epoch, revision)."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "ephemeral",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"next_action_prediction.changed\". Current memory-only suggestions; keep the snapshot with the highest (epoch, revision).",
+      "title": "NextActionPredictionChangedEvent",
+      "stability": "experimental"
+    },
+    "NextActionPredictionSnapshot": {
+      "type": "object",
+      "properties": {
+        "epoch": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Session incarnation; changes when the runtime owner is replaced."
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Monotonic revision within this incarnation."
+        },
+        "suggestions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NextActionSuggestion",
+            "description": "One open Next Action Prediction suggestion: the user's next message (`reply`) or a correction for the running agent (`steer`)."
+          },
+          "description": "At most one reply and one steer; empty when disabled or after a cold resume."
+        }
+      },
+      "required": [
+        "epoch",
+        "revision",
+        "suggestions"
+      ],
+      "additionalProperties": false,
+      "description": "Current memory-only suggestions; keep the snapshot with the highest (epoch, revision).",
+      "title": "NextActionPredictionSnapshot",
+      "stability": "experimental"
+    },
+    "NextActionSuggestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Pass this ID to `nextActionPrediction.reportInteraction`; ordinary send and answer APIs need no prediction fields."
+        },
+        "kind": {
+          "$ref": "#/definitions/NextActionSuggestionKind",
+          "description": "Whether it is a reply or a steer."
+        },
+        "text": {
+          "type": "string",
+          "description": "The message exactly as it would be sent."
+        },
+        "answers": {
+          "$ref": "#/definitions/NextActionSuggestionAnswers",
+          "description": "For a reply to a pending question, a suggested answer to each of its questions."
+        },
+        "continues": {
+          "$ref": "#/definitions/NextActionSuggestionContinues",
+          "description": "For a suggestion made while the user typed, the input text it continues."
+        },
+        "applied": {
+          "type": "boolean",
+          "description": "True when the runtime already applied it in autopilot mode, so there is nothing to take."
+        },
+        "externalInstruction": {
+          "type": "boolean",
+          "description": "For a steer, true when it relays someone else's instructions; show it with a warning."
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "text"
+      ],
+      "additionalProperties": false,
+      "description": "One open Next Action Prediction suggestion: the user's next message (`reply`) or a correction for the running agent (`steer`).",
+      "title": "NextActionSuggestion",
+      "stability": "experimental"
+    },
+    "NextActionSuggestionAnswerField": {
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "description": "The form field it answers, absent for a legacy question or a plan review."
+        },
+        "selectedOptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Options to preselect."
+        },
+        "text": {
+          "type": "string",
+          "description": "Ghost text for the question's free-response box."
+        }
+      },
+      "additionalProperties": false,
+      "description": "A suggested answer to one question (one page) of a pending request.",
+      "title": "NextActionSuggestionAnswerField",
+      "stability": "experimental"
+    },
+    "NextActionSuggestionAnswers": {
+      "type": "object",
+      "properties": {
+        "requestId": {
+          "type": "string",
+          "description": "As on the request's `.requested` event."
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NextActionSuggestionAnswerField",
+            "description": "A suggested answer to one question (one page) of a pending request."
+          },
+          "description": "One per question."
+        }
+      },
+      "required": [
+        "requestId",
+        "fields"
+      ],
+      "additionalProperties": false,
+      "description": "Suggested answers for a pending question, one per page of the request.",
+      "title": "NextActionSuggestionAnswers",
+      "stability": "experimental"
+    },
+    "NextActionSuggestionContinues": {
+      "type": "object",
+      "properties": {
+        "inputId": {
+          "type": "string",
+          "description": "As reported with `updateInput`."
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The input's `updateInput` version it was made for."
+        }
+      },
+      "required": [
+        "inputId",
+        "version"
+      ],
+      "additionalProperties": false,
+      "description": "The unsent input text a suggestion continues.",
+      "title": "NextActionSuggestionContinues",
+      "stability": "experimental"
+    },
+    "NextActionSuggestionKind": {
+      "type": "string",
+      "enum": [
+        "reply",
+        "steer"
+      ],
+      "description": "What a Next Action Prediction suggestion is for.",
+      "title": "NextActionSuggestionKind",
+      "x-enumDescriptions": {
+        "reply": "The user's next message, for the empty input or a pending question.",
+        "steer": "A correction for the running agent."
+      },
+      "stability": "experimental"
+    },
     "OmittedBinaryOmittedReason": {
       "type": "string",
       "enum": [
@@ -16730,6 +17914,26 @@
       "additionalProperties": false,
       "description": "Bounded runtime attribution, independent of free-text rationale. Telemetry revalidates this vocabulary before standard collection.",
       "title": "PermissionApprovalEvaluation"
+    },
+    "PermissionApprovalPolicy": {
+      "type": "object",
+      "properties": {
+        "hostAutoApprovalAllowed": {
+          "type": "boolean",
+          "description": "Whether the host may approve this request using its own non-human host policy without asking a human. False when enterprise managed policy or sandbox-bypass escalation forbids host auto-approval."
+        },
+        "canAcceptAssistedApproval": {
+          "type": "boolean",
+          "description": "Whether the host may approve this request by accepting the Assisted Permissions recommendation (one-shot, attributed to `assisted_approval`) without asking a human. True only when Assisted Permissions recommended `approve` and policy permits Assisted settlement."
+        }
+      },
+      "required": [
+        "hostAutoApprovalAllowed",
+        "canAcceptAssistedApproval"
+      ],
+      "additionalProperties": false,
+      "description": "Runtime-computed approval policy for a permission request, stating which non-human approval paths policy permits. When both fields are false, a human decision is required.",
+      "title": "PermissionApprovalPolicy"
     },
     "PermissionApproved": {
       "type": "object",
@@ -18182,11 +19386,16 @@
           "items": {
             "type": "string"
           },
-          "description": "Contribution descriptions retained from historical capability-consent records. Absent for new launch requests."
+          "description": "Contribution descriptions retained from historical capability-consent records, or permission-control capabilities (\"handle permission requests\", \"observe permission requests\") requiring fresh one-time confirmation during session join. Hosts should not offer persistent approval for permission-control prompts; the runtime treats session, location, or permanent approvals of them as approve-once."
         },
         "assistedApproval": {
           "$ref": "#/definitions/PermissionAssistedApproval",
           "description": "Assisted-approval information retained for this request, when present.",
+          "stability": "experimental"
+        },
+        "rememberedConsent": {
+          "type": "boolean",
+          "description": "True when the runtime verified that a remembered consent covers this extension's current installation and requested access, but did not apply it because the session is unattended. Absent otherwise.",
           "stability": "experimental"
         }
       },
@@ -18258,6 +19467,11 @@
         "assistedApproval": {
           "$ref": "#/definitions/PermissionAssistedApproval",
           "description": "Assisted-approval judge information for this request; present only in assisted mode.",
+          "stability": "experimental"
+        },
+        "rememberedConsent": {
+          "type": "boolean",
+          "description": "True when a remembered consent covered this extension launch in an unattended session. Absent otherwise.",
           "stability": "experimental"
         }
       },
@@ -18446,6 +19660,14 @@
           },
           "description": "Canonical directory candidates that can be granted for file-tool read access in this logical session. Present only for read path prompts.",
           "stability": "experimental"
+        },
+        "fullCommandText": {
+          "type": "string",
+          "description": "Complete shell command text that triggered this path prompt. Present only for shell path prompts."
+        },
+        "intention": {
+          "type": "string",
+          "description": "Human-readable description of what the triggering shell command intends to do. Present only for shell path prompts."
         },
         "assistedApproval": {
           "$ref": "#/definitions/PermissionAssistedApproval",
@@ -19047,6 +20269,10 @@
           "type": "boolean",
           "description": "Whether the claimed epoch terminal is an authoritative permission-recovery block that remains latched until the next genuine root user message"
         },
+        "recentOutcomes": {
+          "type": "string",
+          "description": "Bounded oldest-to-newest rolling window of qualifying outcomes ('d' for a denial disposition, 'p' for a successful permitted effectful tool call) used by the run-wide denial-rate breaker"
+        },
         "totalDenialDispositions": {
           "type": "integer",
           "minimum": 0,
@@ -19200,9 +20426,18 @@
           "$ref": "#/definitions/PermissionPromptRequest",
           "description": "Derived user-facing permission prompt details for UI consumers"
         },
+        "approvalPolicy": {
+          "$ref": "#/definitions/PermissionApprovalPolicy",
+          "description": "Runtime-computed approval policy stating whether host auto-approval and/or accepting the Assisted Permissions recommendation are permitted for this request. Absent on older runtimes and historical events."
+        },
         "assistedApprovalAssessment": {
           "$ref": "#/definitions/AssistedApprovalAssessment",
           "description": "Canonical runtime-owned Assisted Permissions assessment. New runtimes emit this for every permission request; absence means the event predates this field. Consumers must use `permission.completed` for the final permission result.",
+          "stability": "experimental"
+        },
+        "commandSummary": {
+          "type": "string",
+          "description": "Runtime-generated plain-language summary of detected shell command effects for interactive prompts. Display-only and heuristic: may be incomplete, is not a safety verdict or part of approval identity, and must not be parsed programmatically. Present only for qualifying interactive shell prompts.",
           "stability": "experimental"
         },
         "permissionMode": {
@@ -19365,7 +20600,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Contribution descriptions retained from historical capability-consent records. Absent for new launch requests."
+          "description": "Contribution descriptions retained from historical capability-consent records, or permission-control capabilities (\"handle permission requests\", \"observe permission requests\") requiring fresh one-time confirmation during session join. Hosts should not offer persistent approval for permission-control prompts; the runtime treats session, location, or permanent approvals of them as approve-once."
         }
       },
       "required": [
@@ -20159,6 +21394,10 @@
         "persistedPath": {
           "type": "string",
           "description": "Policy spelling to persist for the grant. This can differ from path when a managed allowlist names the same location through an environment expression. Hosts that persist sandbox settings must save this value when present. When it is absent, they must escape every literal `$` in path as `$$` before saving path so the policy grammar does not interpret it as an environment reference."
+        },
+        "rerunMayRepeatSideEffects": {
+          "type": "boolean",
+          "description": "True when the blocked operation is a shell command that is not proven read-only, so re-running it after the grant could repeat steps it already completed. Hosts can then also offer to accept the grant without re-running, with session.sandbox.grantPathWithoutRerunForRequest. Absent when re-running is safe or the operation is not a shell command."
         }
       },
       "required": [
@@ -20479,6 +21718,10 @@
         "recheck": {
           "type": "boolean",
           "description": "The runtime supports session.managedSettings.recheckPolicyHelper for a fresh scoped helper evaluation."
+        },
+        "diagnostics": {
+          "type": "boolean",
+          "description": "The runtime reports policyHelperDiagnostics on managed-settings events and snapshots. When true, a missing list means the helper reported no diagnostics."
         }
       },
       "required": [
@@ -20488,6 +21731,38 @@
       "additionalProperties": false,
       "description": "Policy Helper failure and recovery features implemented by this runtime. Capability presence, not absence of an optional failure, determines whether a client may rely on these contracts.",
       "title": "PolicyHelperCapabilities"
+    },
+    "PolicyHelperDiagnostic": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "description": "Stable bounded helper-defined identifier. Not globally unique."
+        },
+        "message": {
+          "type": "string",
+          "description": "Bounded helper-authored plain-text explanation."
+        },
+        "remediation": {
+          "type": "string",
+          "description": "Optional bounded helper-authored plain-text recovery guidance. It is explanatory and must not be executed automatically."
+        },
+        "severity": {
+          "type": "string",
+          "description": "Helper-requested presentation severity. Known values are warning and info; treat an absent or unknown value as warning."
+        },
+        "helpLink": {
+          "$ref": "#/definitions/PolicyHelperHelpLink",
+          "description": "Optional explicit validated additional-information link. URLs embedded in other text are not links."
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "additionalProperties": false,
+      "description": "One user-facing notice a Policy Helper reported with a successful result. Diagnostics never change which managed settings apply. Helper-authored text and links are bounded but untrusted; render text as plain text and keep it and links out of host logs, mirrors, and telemetry. Never execute it or add it to model context.",
+      "title": "PolicyHelperDiagnostic"
     },
     "PolicyHelperFailure": {
       "type": "object",
@@ -22257,6 +23532,11 @@
           "$ref": "#/definitions/Verbosity",
           "description": "Output verbosity level used for model calls, if applicable (e.g. \"low\", \"medium\", \"high\")"
         },
+        "serviceTier": {
+          "$ref": "#/definitions/ServiceTierOptions",
+          "description": "Service tier preference in effect at resume time. Omitted when no preference is set or in older session histories.",
+          "stability": "experimental"
+        },
         "contextTier": {
           "anyOf": [
             {
@@ -23639,6 +24919,11 @@
           "minimum": 0,
           "description": "Monotonic revision of this live session's sandbox projection."
         },
+        "choiceRevision": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Revision of explicit session choices, unchanged by policy refreshes."
+        },
         "config": {
           "description": "Effective sandbox configuration, including the current managed floor.",
           "x-opaque-json": true
@@ -24065,7 +25350,7 @@
         "name"
       ],
       "additionalProperties": false,
-      "description": "A sensitivity label the provider applied to one model request.",
+      "description": "A Microsoft Purview sensitivity label, as applied to a model request or reported by a tool result or extension attachment.",
       "stability": "experimental"
     },
     "SensitivityLabelFailure": {
@@ -24219,6 +25504,295 @@
       },
       "stability": "experimental"
     },
+    "ServiceTier": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\s\\u0000-\\u001F\\u007F-\\u009F]+$",
+      "description": "Extensible model service tier. A tier the runtime does not recognize is kept as the session preference, but requests use the standard tier and the session emits a `service_tier_unsupported` warning.",
+      "title": "ServiceTier",
+      "x-enumDescriptions": {
+        "default": "The standard service tier.",
+        "flex": "Lower-priority processing that can take longer to start and complete. Used only when the resolved model advertises `flex` in `supportedServiceTiers`."
+      },
+      "x-extensible-enum": [
+        "default",
+        "flex"
+      ]
+    },
+    "ServiceTierChangedData": {
+      "type": "object",
+      "properties": {
+        "serviceTier": {
+          "$ref": "#/definitions/ServiceTierOptions",
+          "description": "The new service-tier preference."
+        }
+      },
+      "required": [
+        "serviceTier"
+      ],
+      "additionalProperties": false,
+      "description": "The session service-tier preference changed. This durable event restores the preference on resume.",
+      "title": "ServiceTierChangedData",
+      "stability": "experimental"
+    },
+    "ServiceTierChangedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "description": "When true, the event is transient and not persisted to the session event log on disk"
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.service_tier_changed",
+          "description": "Type discriminator. Always \"session.service_tier_changed\"."
+        },
+        "data": {
+          "$ref": "#/definitions/ServiceTierChangedData",
+          "description": "The session service-tier preference changed. This durable event restores the preference on resume."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.service_tier_changed\". The session service-tier preference changed. This durable event restores the preference on resume.",
+      "title": "ServiceTierChangedEvent",
+      "stability": "experimental"
+    },
+    "ServiceTierOptions": {
+      "type": "object",
+      "properties": {
+        "tier": {
+          "$ref": "#/definitions/ServiceTier",
+          "description": "Requested service tier. `default` turns flex processing off."
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum time, in seconds, a request may keep retrying while flex capacity is unavailable, measured from the first refusal and including the refused requests as well as the waits between them; it restarts after any other outcome. Defaults to 300 when omitted. Ignored for the standard tier. A flex turn can run far longer than the 60-second default `sendAndWait` timeout; that timeout only stops waiting and does not abort the turn, so pass a longer timeout or listen for `session.idle`."
+        },
+        "fallbackTier": {
+          "$ref": "#/definitions/ServiceTier",
+          "description": "Tier to retry a request on when flex capacity stays unavailable past `timeoutSeconds`. Only `default` is accepted. The runtime retries just that request on the standard tier, emits an ephemeral `session.info` with `infoType: \"service_tier_fallback\"` in root sessions, and continues the run; the preference stays `flex`, so later requests use flex again. When omitted, the request fails with a `capacity` error instead. Ignored for the standard tier."
+        }
+      },
+      "required": [
+        "tier"
+      ],
+      "additionalProperties": false,
+      "description": "Service tier preference for the session's model requests. The preference persists across model switches and resume. `flex` applies only to requests whose resolved model advertises it in `supportedServiceTiers`; other requests use the standard tier and the session emits a `service_tier_unsupported` warning when the effective tier changes. Auxiliary requests such as compaction and title generation always use the standard tier.",
+      "title": "ServiceTierOptions",
+      "stability": "experimental"
+    },
+    "SessionEscalatedData": {
+      "type": "object",
+      "properties": {
+        "fromModel": {
+          "type": "string",
+          "description": "Concrete model ID that was running before escalation."
+        },
+        "target": {
+          "$ref": "#/definitions/EscalationTarget",
+          "description": "Validated model or Fusion workflow plan that escalation switched to."
+        },
+        "hydraScores": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number"
+          },
+          "description": "Server-supplied HYDRA capability vector for the escalated target, persisted so Auto multi-turn drift re-anchoring survives session resume."
+        }
+      },
+      "required": [
+        "fromModel",
+        "target"
+      ],
+      "additionalProperties": false,
+      "description": "Durable record emitted when the user escalates a turn to a stronger model or Fusion plan (Escalate & Fix). Replayed on resume to preserve multi-turn stickiness until `session.escalation_reset` or a model switch.",
+      "title": "SessionEscalatedData",
+      "stability": "experimental"
+    },
+    "SessionEscalatedEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "description": "When true, the event is transient and not persisted to the session event log on disk"
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.escalated",
+          "description": "Type discriminator. Always \"session.escalated\"."
+        },
+        "data": {
+          "$ref": "#/definitions/SessionEscalatedData",
+          "description": "Durable record emitted when the user escalates a turn to a stronger model or Fusion plan (Escalate & Fix). Replayed on resume to preserve multi-turn stickiness until `session.escalation_reset` or a model switch."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.escalated\". Durable record emitted when the user escalates a turn to a stronger model or Fusion plan (Escalate & Fix). Replayed on resume to preserve multi-turn stickiness until `session.escalation_reset` or a model switch.",
+      "title": "SessionEscalatedEvent",
+      "stability": "experimental"
+    },
+    "SessionEscalationResetData": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": "string",
+          "description": "Reason why sticky escalation was cleared (e.g. `model_switch`, `tier_switch`, `user_reset`)."
+        }
+      },
+      "additionalProperties": false,
+      "description": "Durable record emitted when sticky user-triggered model escalation is cleared (for example by an explicit reset or a manual model/tier switch).",
+      "title": "SessionEscalationResetData",
+      "stability": "experimental"
+    },
+    "SessionEscalationResetEvent": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Unique event identifier (UUID v4), generated when the event is emitted"
+        },
+        "timestamp": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 timestamp when the event was created"
+        },
+        "parentId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ID of the chronologically preceding event in the session, forming a linked chain. Null for the first event."
+        },
+        "ephemeral": {
+          "type": "boolean",
+          "description": "When true, the event is transient and not persisted to the session event log on disk"
+        },
+        "agentId": {
+          "type": "string",
+          "description": "Sub-agent instance identifier. Absent for events from the root/main agent and session-level events."
+        },
+        "checkpoint": {
+          "type": "boolean",
+          "description": "Whether this physical journal record belongs to a replay checkpoint rather than original session history."
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "ISO 8601 time the event happened, when it was recorded elsewhere and copied into this session later, such as a sub-agent's event forwarded to its parent. The envelope `timestamp` is when this copy was recorded."
+        },
+        "type": {
+          "type": "string",
+          "const": "session.escalation_reset",
+          "description": "Type discriminator. Always \"session.escalation_reset\"."
+        },
+        "data": {
+          "$ref": "#/definitions/SessionEscalationResetData",
+          "description": "Durable record emitted when sticky user-triggered model escalation is cleared (for example by an explicit reset or a manual model/tier switch)."
+        }
+      },
+      "required": [
+        "id",
+        "timestamp",
+        "parentId",
+        "type",
+        "data"
+      ],
+      "additionalProperties": false,
+      "description": "Session event \"session.escalation_reset\". Durable record emitted when sticky user-triggered model escalation is cleared (for example by an explicit reset or a manual model/tier switch).",
+      "title": "SessionEscalationResetEvent",
+      "stability": "experimental"
+    },
     "SessionEvent": {
       "anyOf": [
         {
@@ -24306,6 +25880,10 @@
           "description": "Session event \"session.model_change\". Model change details including previous and new model identifiers"
         },
         {
+          "$ref": "#/definitions/ServiceTierChangedEvent",
+          "description": "Session event \"session.service_tier_changed\". The session service-tier preference changed. This durable event restores the preference on resume."
+        },
+        {
           "$ref": "#/definitions/ModelDeselectedEvent",
           "description": "Session event \"session.model_deselected\". The model the user had explicitly selected is no longer available, because the host that published it withdrew it, so the session no longer has an explicit selection. The next turn resolves a default as though the user had never chosen a model. Clients should stop presenting the previous model as selected. This event is durable because resume rebuilds the selected model from the event log; without it a resumed session would restore a model its provider no longer serves. Reasoning effort, verbosity, and other session-level preferences are deliberately unchanged, because they belong to the session rather than to the model."
         },
@@ -24316,6 +25894,18 @@
         {
           "$ref": "#/definitions/FeedbackNudgeEvent",
           "description": "Session event \"session.feedback_nudge\". Live-only suggestion that the host invite the user to share the session as feedback, emitted at most once per session when online-eval signals show the user is clearly frustrated. The runtime also caps it per user across sessions and hosts (once every 30 days, 7 for staff), so hosts can show it as received."
+        },
+        {
+          "$ref": "#/definitions/FusionFeedbackRequestedEvent",
+          "description": "Session event \"session.fusion_feedback_requested\". Live-only invitation to rate Fusion, not evidence that a client displayed it."
+        },
+        {
+          "$ref": "#/definitions/FusionFeedbackCompletedEvent",
+          "description": "Session event \"session.fusion_feedback_completed\". Live-only accepted rating with the original request's authoritative context."
+        },
+        {
+          "$ref": "#/definitions/FusionFeedbackDetailSubmittedEvent",
+          "description": "Session event \"session.fusion_feedback_detail_submitted\". Live-only written detail for an accepted negative rating; never persisted or replayed."
         },
         {
           "$ref": "#/definitions/AutoTierSwitchFailedEvent",
@@ -24434,6 +26024,16 @@
           "description": "Session event \"session.fusion_route_started\". Experimental transient signal that HydraFusion routing has started for an eligible turn."
         },
         {
+          "$ref": "#/definitions/FusionFollowUpStartedEvent",
+          "description": "Session event \"session.fusion_follow_up_started\". Experimental transient signal that a HydraFusion session turn runs directly on the concrete model bound by an earlier routed turn, without routing.",
+          "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/FusionRouteContextPreparedEvent",
+          "description": "Session event \"session.fusion_route_context_prepared\". Experimental transient signal carrying pre-user-message HydraFusion phase durations (constituent resolution, route context measurement, and blocking model-switch compaction) for telemetry.",
+          "visibility": "internal"
+        },
+        {
           "$ref": "#/definitions/FusionRouteFailedEvent",
           "description": "Session event \"session.fusion_route_failed\". Experimental durable HydraFusion routing failure and the deterministic concrete fallback selected for the turn."
         },
@@ -24458,7 +26058,7 @@
         },
         {
           "$ref": "#/definitions/FusionCompletedEvent",
-          "description": "Session event \"session.fusion_completed\". Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, failed, or cancelled; staged patterns emit this event only on successful or degraded completion."
+          "description": "Session event \"session.fusion_completed\". Experimental durable aggregate outcome of a HydraFusion turn. Phase-free Single reports completed, degraded, failed, or cancelled; staged patterns emit this event only on successful or degraded completion."
         },
         {
           "$ref": "#/definitions/PermissionRecoveryEvent",
@@ -24466,7 +26066,7 @@
         },
         {
           "$ref": "#/definitions/UserMessageEvent",
-          "description": "Session event \"user.message\". Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, mode, and telemetry IDs."
+          "description": "Session event \"user.message\". Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, actor attribution, mode, and telemetry IDs."
         },
         {
           "$ref": "#/definitions/PendingMessagesModifiedEvent",
@@ -24480,6 +26080,10 @@
           "$ref": "#/definitions/AssistantTurnRetryEvent",
           "description": "Session event \"assistant.turn_retry\". Metadata for an additional model inference attempt within an existing assistant turn",
           "visibility": "internal"
+        },
+        {
+          "$ref": "#/definitions/AssistantServiceTierWaitEvent",
+          "description": "Session event \"assistant.service_tier_wait\". An ephemeral wait before retrying a model request after a service-tier capacity refusal. This event is experimental and is not persisted."
         },
         {
           "$ref": "#/definitions/AgentInterruptedEvent",
@@ -24861,7 +26465,15 @@
         },
         {
           "$ref": "#/definitions/AutoModeResolvedEvent",
-          "description": "Session event \"session.auto_mode_resolved\". Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection; selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability."
+          "description": "Session event \"session.auto_mode_resolved\". Auto or Fusion Single resolution: the concrete model the session settled on, with an optional explanation. Published when routing selects a model that differs from the one last published in the current selection, or when a degraded Fusion fallback occurs (even if chosenModel matches the previously published model); selecting a model, switching Auto tiers, or returning to Auto starts a new selection. Does not change the user's selected model or tier. Lets SDK clients render the chosen model and its selection notice. The core selection fields (chosenModel/reasoningBucket/categoryScores) are stable; the routing-analytics fields (predictedLabel/confidence/candidateModels) mirror the upstream intent service and may evolve, hence the event's experimental stability."
+        },
+        {
+          "$ref": "#/definitions/SessionEscalatedEvent",
+          "description": "Session event \"session.escalated\". Durable record emitted when the user escalates a turn to a stronger model or Fusion plan (Escalate & Fix). Replayed on resume to preserve multi-turn stickiness until `session.escalation_reset` or a model switch."
+        },
+        {
+          "$ref": "#/definitions/SessionEscalationResetEvent",
+          "description": "Session event \"session.escalation_reset\". Durable record emitted when sticky user-triggered model escalation is cleared (for example by an explicit reset or a manual model/tier switch)."
         },
         {
           "$ref": "#/definitions/ManagedPluginProgressEvent",
@@ -24990,6 +26602,10 @@
         {
           "$ref": "#/definitions/McpAppToolCallCompleteEvent",
           "description": "Session event \"mcp_app.tool_call_complete\". MCP App view called a tool on a connected MCP server (SEP-1865)"
+        },
+        {
+          "$ref": "#/definitions/NextActionPredictionChangedEvent",
+          "description": "Session event \"next_action_prediction.changed\". Current memory-only suggestions; keep the snapshot with the highest (epoch, revision)."
         }
       ],
       "description": "Union of all session event variants emitted by the Copilot CLI runtime."
@@ -26258,6 +27874,10 @@
             "type": "string"
           },
           "description": "Errors from the published skill catalog. Older hosts can omit this snapshot."
+        },
+        "truncation": {
+          "$ref": "#/definitions/SkillsTruncation",
+          "description": "Prompt-budget truncation summary when active model-invocable skills exceeded `SKILL_CHAR_BUDGET`. Omitted when no skills were truncated."
         }
       },
       "required": [
@@ -26374,6 +27994,10 @@
         "argumentHint": {
           "type": "string",
           "description": "Optional freeform hint describing the skill's expected arguments, from the `argument-hint` frontmatter field"
+        },
+        "truncated": {
+          "type": "boolean",
+          "description": "Whether this skill exceeded the active `SKILL_CHAR_BUDGET` prompt budget and was partially or completely redacted in the prompt catalog"
         }
       },
       "required": [
@@ -26413,6 +28037,34 @@
         "sdk": "Pathless skill supplied lazily by an SDK skill provider.",
         "mcp": "Pathless skill discovered from an MCP server through the skills extension."
       }
+    },
+    "SkillsTruncation": {
+      "type": "object",
+      "properties": {
+        "charBudget": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Active skill prompt character budget (`SKILL_CHAR_BUDGET`, default 15,000)"
+        },
+        "totalChars": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Total UTF-16 character length of all active model-invocable skill entries before truncation"
+        },
+        "truncatedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Number of active model-invocable skills whose descriptions or entries were redacted to fit the budget"
+        }
+      },
+      "required": [
+        "charBudget",
+        "totalChars",
+        "truncatedCount"
+      ],
+      "additionalProperties": false,
+      "description": "Prompt-budget truncation summary when active model-invocable skills exceed `SKILL_CHAR_BUDGET`.",
+      "title": "SkillsTruncation"
     },
     "SnapshotRewindData": {
       "type": "object",
@@ -26568,6 +28220,11 @@
         "verbosity": {
           "$ref": "#/definitions/Verbosity",
           "description": "Output verbosity level used for model calls, if applicable (e.g. \"low\", \"medium\", \"high\")"
+        },
+        "serviceTier": {
+          "$ref": "#/definitions/ServiceTierOptions",
+          "description": "Service tier preference selected at session creation time. Omitted when no preference is set.",
+          "stability": "experimental"
         },
         "contextTier": {
           "anyOf": [
@@ -28181,7 +29838,7 @@
         "permission_denied": "A responder denied the escalated permission request.",
         "responder_unavailable": "No response-capable client remained available for the permission request.",
         "equivalent_alternative_succeeded": "Historical compatibility value for a recovery resolved by an equivalent permitted alternative; new task blockers do not emit it.",
-        "permission_recovery_run_limit": "The epoch-wide consecutive-block or total-denial limit was reached."
+        "permission_recovery_run_limit": "The epoch-wide consecutive-block or rolling denial-rate limit was reached."
       }
     },
     "TaskCompleteData": {
@@ -28907,8 +30564,7 @@
         },
         "programToolCallId": {
           "type": "string",
-          "description": "Host-owned call ID of the run_program invocation that requested this child tool. Its result is program input, not a model message; agent attribution remains independent.",
-          "stability": "experimental"
+          "description": "Host-owned call ID of the run_program invocation that requested this child tool. Its result is program input, not a model message; agent attribution remains independent."
         },
         "toolCallId": {
           "type": "string",
@@ -28969,7 +30625,12 @@
         },
         "sandboxed": {
           "type": "boolean",
-          "description": "Whether this tool execution ran inside a sandbox container"
+          "description": "Whether sandboxing was enabled for the session when this tool call completed. Describes the session, not this call: it does not mean the call ran in a sandbox. See `sandboxEnforcement` for what the call reported."
+        },
+        "sandboxEnforcement": {
+          "$ref": "#/definitions/ToolExecutionCompleteSandboxEnforcement",
+          "description": "Experimental. What this tool call reported to the sandbox decision stream. Present on live completions whenever the session's sandbox was enabled or the call reported a decision; absent when nothing observed the call, such as a completion recovered on resume.",
+          "stability": "experimental"
         },
         "shellExecution": {
           "$ref": "#/definitions/ToolExecutionCompleteShellExecution",
@@ -29186,6 +30847,11 @@
           "description": "FIDES IFC label projected from tool ingress metadata (MCP `CallToolResult._meta` or synthesized built-in ingress labels) — persisted as `{ ifc: ... }` (only the `ifc` key, not the whole `_meta`). Persisted so the FIDES IFC label survives session resume: the engine rehydrates accumulated taint by replaying these on load. Populated for ingress sources when FIDES IFC is on. Experimental.",
           "x-opaque-json": true,
           "stability": "experimental"
+        },
+        "sensitivityLabel": {
+          "$ref": "#/definitions/SensitivityLabel",
+          "description": "Sensitivity label the tool reported for its result, for display only; never sent to the model. Absent when the tool reported no label. Experimental.",
+          "stability": "experimental"
         }
       },
       "required": [
@@ -29205,6 +30871,52 @@
         "citableSources",
         "mcpMeta"
       ]
+    },
+    "ToolExecutionCompleteSandboxEnforcement": {
+      "type": "object",
+      "properties": {
+        "decisionCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sandbox decisions this call produced, whether or not their delivery then succeeded. A consumer that received fewer `sandbox.decision` events for this call lost the difference. Zero when the call reported nothing, which includes tools that have no sandbox enforcement point."
+        },
+        "engagedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Processes started under an enforcing sandbox."
+        },
+        "permissiveCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sandboxed processes started in record-and-allow mode, which keeps the network policy but does not enforce the filesystem policy."
+        },
+        "inactiveCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Processes started with no sandbox governing them."
+        },
+        "failedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Sandboxed launches that failed before the process started."
+        },
+        "deniedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Accesses an enforcement point refused."
+        },
+        "outcomeObserved": {
+          "type": "boolean",
+          "description": "Whether the runtime saw every sandboxed process this call started finish and checked its result for sandbox denials. False when the call returned while a sandboxed process kept running in the background, or ended before its result was checked, so a denial was not reported. Absent when the call started no sandboxed process."
+        }
+      },
+      "required": [
+        "decisionCount"
+      ],
+      "additionalProperties": false,
+      "description": "Experimental. What this tool call reported to the session's sandbox decision stream, counted when each decision was handed to the emitter. A missing count means zero. Carries no command, path, resource or identifier.",
+      "title": "ToolExecutionCompleteSandboxEnforcement",
+      "stability": "experimental"
     },
     "ToolExecutionCompleteShellExecution": {
       "type": "object",
@@ -29536,8 +31248,7 @@
       "properties": {
         "programToolCallId": {
           "type": "string",
-          "description": "Host-owned call ID of the run_program invocation that requested this child tool. Its result is program input, not a model message; agent attribution remains independent.",
-          "stability": "experimental"
+          "description": "Host-owned call ID of the run_program invocation that requested this child tool. Its result is program input, not a model message; agent attribution remains independent."
         },
         "toolCallId": {
           "type": "string",
@@ -31743,6 +33454,22 @@
     "UserMessageData": {
       "type": "object",
       "properties": {
+        "hostInstructionsBefore": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HostInstructionData",
+            "description": "A stored instruction supplied by the owning host. It is not a user message or fixed session policy."
+          },
+          "description": "Ordered host instructions delivered immediately before this message."
+        },
+        "hostInstructionsAfter": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/HostInstructionData",
+            "description": "A stored instruction supplied by the owning host. It is not a user message or fixed session policy."
+          },
+          "description": "Ordered host instructions delivered immediately after this message."
+        },
         "causalDependencies": {
           "type": "array",
           "items": {
@@ -31836,13 +33563,21 @@
         "parentAgentTaskId": {
           "type": "string",
           "description": "Parent agent task ID for background telemetry correlated to this user turn"
+        },
+        "actorLogin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "GitHub login attributed by the host to the multiplayer participant who sent this message. Absent when the host did not provide participant attribution.",
+          "x-copilot-sdk-append-last": true
         }
       },
       "required": [
         "content"
       ],
       "additionalProperties": false,
-      "description": "Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, mode, and telemetry IDs.",
+      "description": "Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, actor attribution, mode, and telemetry IDs.",
       "title": "UserMessageData",
       "x-legacy-parameters": [
         "causalDependencies",
@@ -31928,7 +33663,7 @@
         },
         "data": {
           "$ref": "#/definitions/UserMessageData",
-          "description": "Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, mode, and telemetry IDs."
+          "description": "Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, actor attribution, mode, and telemetry IDs."
         }
       },
       "required": [
@@ -31939,7 +33674,7 @@
         "data"
       ],
       "additionalProperties": false,
-      "description": "Session event \"user.message\". Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, mode, and telemetry IDs.",
+      "description": "Session event \"user.message\". Payload of `user.message` with displayed and model-transformed content, attachments, source/delivery metadata, actor attribution, mode, and telemetry IDs.",
       "title": "UserMessageEvent"
     },
     "UserToolSessionApproval": {

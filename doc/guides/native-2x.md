@@ -101,6 +101,11 @@ The named BYOK catalog supports fixed credentials, not a rotating bearer
 provider. Do not confuse a session's GitHub token callback with provider
 authentication.
 
+If you answer new permission requests with `respond!!`, register
+`:permissions {:on-request (constantly {:kind :no-result})}` on **both**
+create and resume. Omitting the handler no longer leaves new requests
+pending on resume. See [tool and permission callbacks](../reference/API.md#tool-and-permission-callbacks).
+
 ## Example migration
 
 The [1.x catalog had 23 example files](https://github.com/copilot-community-sdk/copilot-sdk-clojure/tree/01246672fc5fb8e8f2b50437eea6a55145e54934/examples).

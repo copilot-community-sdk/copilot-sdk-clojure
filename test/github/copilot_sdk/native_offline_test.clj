@@ -23,6 +23,17 @@
         (throw (ex-info "Expected a Clojure event map" {:class (type event)})))
       {:type (:type event) :content (get-in event [:data :content])})))
 
+(defn- switch-with-compaction! [base-url]
+  (let [small {:provider "fixture" :id "small" :model-id "gpt-4o-mini" :wire-model "small-deployment"
+               :max-prompt-tokens 1000 :max-output-tokens 128 :max-context-window-tokens 1128}
+        opts (-> (session-options base-url)
+                 (assoc-in [:github :interactive-user?] true)
+                 (update-in [:inference :models] conj small))]
+    (h/with-conversation [s {:client (client-options) :session opts}]
+      (sdk/send-and-wait!! s {:prompt (apply str (repeat 1800 "test ")) :timeout-ms 20000})
+      (mapv #(select-keys (sdk/await!! (sdk/switch-model! s "fixture/small" %)) [:status :model-id])
+            [{} {:compaction-decision :cancel} {:compaction-decision :compact}]))))
+
 (defn- budgeted-turns! [base-url prompt]
   (let [errors (a/chan 2)
         calls (atom [])
@@ -88,7 +99,10 @@
                    :text-result-for-llm (get lookup (:ticketCode arguments) "unknown ticket")})
         authorize (fn [request ctx]
                     (let [scope (select-keys request [:kind :tool-call-id :tool-name :args])]
-                      (swap! permissions conj (merge scope (select-keys ctx [:session-id :request-id])))
+                      (swap! permissions conj (merge scope (select-keys ctx [:session-id :request-id
+                                                                            :host-auto-approval-allowed?
+                                                                            :can-accept-assisted-approval?
+                                                                            :requires-human-approval?])))
                       (if (allowed scope)
                         {:kind :approve-once}
                         {:kind :reject})))
@@ -130,21 +144,23 @@
   (fn [{:keys [type data]}]
     (when (= type :copilot/permission.requested) (a/put! requested data))))
 
-(defn- manual-resume-turn! [base-url prompt]
+(defn- handlerless-resume-turn! [base-url prompt]
   (sdk/with-client [client (client-options)]
-    (let [[call-id ticket result] (first tickets)
-          opts (session-options base-url)
+    (let [opts (session-options base-url)
           session-id (sdk/with-session [s client opts]
                        (sdk/send-and-wait!! s {:prompt prompt :timeout-ms 15000})
                        (sdk/session-id s))
-          requested (a/promise-chan)
-          opts (-> opts (assoc :tools (fixture-tools (fn [_ _] result)))
-                   (assoc-in [:events :on-event] (permission-observer requested)))]
-      (with-open [s (sdk/resume-session!! client session-id opts)]
-        (let [turn (sdk/start-turn! s {:prompt prompt :timeout-ms 15000})
-              id (request-id!! requested turn call-id ticket)]
-          {:ack (sdk/respond!! s :permission {:request-id id :result {:kind :approve-once}})
-           :content (get-in (sdk/await!! turn) [:data :content])})))))
+          activity (atom [])
+          observer (fn [{:keys [type data]}]
+                     (case type
+                       :copilot/permission.requested (swap! activity conj :prompted)
+                       :copilot/tool.execution_complete (swap! activity conj [(:tool-call-id data) (get-in data [:error :code])])
+                       nil))
+          opts (-> opts (assoc :tools (fixture-tools (fn [_ _] (swap! activity conj :invoked) "unexpected")))
+                   (assoc-in [:events :on-event] observer))]
+      (sdk/with-resumed-session [s client session-id opts]
+        (sdk/send-and-wait!! s {:prompt prompt :timeout-ms 15000})
+        @activity))))
 
 (defn- check-detached-waiter! [waiter session-id]
   (let [deadline (a/timeout 5000)
@@ -222,12 +238,13 @@
    (try
      (spit "result.edn" (pr-str (case mode
                                   "text" (run-turn! base-url prompt {})
+                                  "switch" (switch-with-compaction! base-url)
                                   "budget" (budgeted-turns! base-url prompt)
                                   "tool" (tool-turn! base-url prompt)
                                   "replace-tools" (replace-tool-turns! base-url prompt)
                                   "memory" (memory-turn! base-url prompt)
                                   "extension-notifications" (extension-notifications!)
-                                  "manual-resume" (manual-resume-turn! base-url prompt)
+                                  "handlerless-resume" (handlerless-resume-turn! base-url prompt)
                                   "continue-permission" (continue-permission! base-url prompt))))
      (finally (shutdown-agents)))))
 
@@ -244,6 +261,15 @@
     ;; The runtime can prepend a timestamp and context to the user message.
     (is (= (last (str/split-lines (:content last-message))) fixture/prompt))
     (is (= event {:type :copilot/assistant.message :content fixture/answer}))))
+
+(deftest ^:native native-model-switch-waits-for-compaction-consent
+  (let [{:keys [event requests]} (fixture/exercise-turn!
+                                  ["-m" "github.copilot-sdk.native-offline-test" "switch"]
+                                  (constantly [[{:role "assistant" :content "Summary."}] "stop"]))]
+    (is (= event [{:status :confirmation-required :model-id "fixture/chat"}
+                  {:status :cancelled :model-id "fixture/chat"}
+                  {:status :applied :model-id "fixture/small"}]))
+    (is (= (count requests) 2) "Only the initial turn and the approved compaction call the model.")))
 
 (deftest ^:native native-extension-notifications-stay-with-their-owner
   (let [{:keys [event requests]} (fixture/exercise-turn!
@@ -291,7 +317,9 @@
       (is (every? #(and (string? %) (not (str/blank? %))) ids))
       (is (= (count (set ids)) (count tickets))))
     (is (= (frequencies (map #(dissoc % :request-id) permissions))
-           (frequencies (map (fn [[id ticket]] (assoc (permission id ticket) :session-id "fixture-tool-session"))
+           (frequencies (map (fn [[id ticket]] (assoc (permission id ticket) :session-id "fixture-tool-session"
+                                                     :host-auto-approval-allowed? true :can-accept-assisted-approval? false
+                                                     :requires-human-approval? false))
                              tickets))))
     (is (= (frequencies calls)
            (frequencies (map (fn [[id ticket]] {:args {:ticketCode ticket} :tool-call-id id :tool-name tool-name
@@ -338,13 +366,15 @@
             "failed" "Unable to store memory because the memory store reported an error."}))))
 
 (deftest ^:native native-offline-handlerless-resume-permission
-  (let [{:keys [event]} (fixture/exercise-turn!
-                         ["-m" "github.copilot-sdk.native-offline-test" "manual-resume"]
-                         (fn [history]
-                           (if (= 1 (count history))
-                             [[{:role "assistant" :content "Ready to resume."}] "stop"]
-                             (tool-model (take 1 tickets) (subvec history 1)))))]
-    (is (= event {:ack {:success true} :content "Lookup confirmed."}))))
+  (let [{:keys [event requests]} (fixture/exercise-turn!
+                                  ["-m" "github.copilot-sdk.native-offline-test" "handlerless-resume"]
+                                  (fn [history]
+                                    (case (count history)
+                                      1 [[{:role "assistant" :content "Ready to resume."}] "stop"]
+                                      2 (tool-model (take 1 tickets) (subvec history 1))
+                                      3 [[{:role "assistant" :content "Denied."}] "stop"])))]
+    (is (= (count requests) 3))
+    (is (= event [[(ffirst tickets) "denied"]]))))
 
 (deftest ^:native native-offline-continue-pending-permission
   (let [{:keys [event]} (fixture/exercise-turn!

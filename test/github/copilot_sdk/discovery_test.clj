@@ -52,11 +52,12 @@
                          (is (= (select-keys request [:method :params]) {:method "models.list" :params {}}))
                          (peer/write-framed! to-client (assoc body :jsonrpc "2.0" :id (:id request)))))
             metadata {"HTTP/Status" [{"sameKey" true "same_key" false "n" 9007199254740993}]}
-            wire [{:id "embed" :name "Embedding" :metadata metadata}
+            issues [{:code "missing_tool_calls" :message "Tool calls unavailable"}]
+            wire [{:id "embed" :name "Embedding" :metadata metadata :issues issues :customModel {:ownerName "Example"}}
                   {:id "partial" :name "Partial" :capabilities {:supports {:toolCalls false}
                                                                 :limits {:max_output_tokens 32}}}
                   {:id "full" :name "Full" :capabilities {:limits {:max_context_window_tokens 1234}}}]
-            expected [{:id "embed" :name "Embedding" :metadata metadata
+            expected [{:id "embed" :name "Embedding" :metadata metadata :issues issues :custom-model {:owner-name "Example"}
                        :capabilities {:supports {} :limits {:max-context-window-tokens 0}}}
                       {:id "partial" :name "Partial" :capabilities {:supports {:tool-calls false}
                                                                     :limits {:max-output-tokens 32
@@ -68,7 +69,7 @@
         (is (= (ex-message (:error (outcome concurrent))) "Try again"))
         (let [retry (discovery/models owner)
               another (discovery/models owner)]
-          (response {:result {:models wire}})
+          (response {:result {:models wire :decisionModels [{:id "decision-only"}]}})
           (doseq [ch [retry another (discovery/models owner)]]
             (is (= (outcome ch) {:ok expected}))))
         (rpc/end-input! conn)

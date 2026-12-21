@@ -19,16 +19,16 @@
             ScheduledThreadPoolExecutor Semaphore ThreadFactory ThreadPoolExecutor TimeUnit]
            [java.util.jar JarFile]))
 
-;; Maven Central: com.microsoft:copilot-sdk-runtime:2.0.6:<classifier>.jar.sha256.
+;; Maven Central: com.microsoft:copilot-sdk-runtime:2.0.16:<classifier>.jar.sha256.
 (def ^:private classifier-sha256
-  {"darwin-arm64" "4cd5bf50f17ca71a189553d1c181afe044f5c9231066d3ff1fdaa98b65af0a0e"
-   "darwin-x64" "629d321b45565155141d9614e78e4e33237eac97fcbe1d39a5478b2a97991582"
-   "linux-arm64" "75cff53f62a7d88d27e5e7c53bda1ab8e4a7e38c3d4ee6b164e2e9330df9e755"
-   "linux-x64" "53a97ce003af16baa818995c76b340c323587da5883ebbcda5a507f3c728b3a1"
-   "linuxmusl-arm64" "445d11189bacca2dcd87550dd2b277db110e3224cee064cad8e2df395cf08da7"
-   "linuxmusl-x64" "798a5667de4cbfb8952bcb1fcaf6d287de5c517ac6c83f21ebb3a7d6e51aba51"
-   "win32-arm64" "262412e638a3ad63a2c5d2be73ad645032a57df6c84090888b77dc60a3f51f70"
-   "win32-x64" "69fd6c89b22372a6d431d91b454a3607bcc9dd41b25dcbea7397fa16a17f138e"})
+  {"darwin-arm64" "eebafdcdf9fc679d13de0f2600088e7c6663c079645e2fdb480fefd9b2de2735"
+   "darwin-x64" "7ef68df90f826e41e350cd88579dc39df1ce8a01673bf217a7261d4369fb3def"
+   "linux-arm64" "6c08e60005fc77f9b1e7ea22d5518f383027e1c3d03f8b380641433ab65f2c4b"
+   "linux-x64" "04c84971346a42c789b82a6dd6f07a003ddb1a919903bf16dacf215f00f5d826"
+   "linuxmusl-arm64" "9a683d2302a54c5ef20bf8d2bba8dff500cdac4aebd319552560df6e796e1034"
+   "linuxmusl-x64" "818ad99cbd0e69b3520814c3ed8da3066702a5c89ffc4b1b1f66e23993d6eb4e"
+   "win32-arm64" "373ca7cef9f0072bbd334323c0138e67ed4b655c89ac40078e21e7bd9175434b"
+   "win32-x64" "3ef82d64ba15998929fee7883e19af379fa1ce355ba402c8e74b84028e1e8393"})
 
 (def ^:private ^"[Ljava.nio.file.CopyOption;" new-file (make-array CopyOption 0))
 (def ^:private ^"[Ljava.nio.file.attribute.FileAttribute;" default-attrs (make-array FileAttribute 0))
@@ -44,7 +44,7 @@
         supplied (filter #(.getResource loader (str "native/" % "/runtime.node")) candidates)]
     (if (= 1 (count supplied))
       (first supplied)
-      (throw (ex-info "Supply exactly one Copilot SDK 2.0.6 runtime classifier for this JVM"
+      (throw (ex-info "Supply exactly one Copilot SDK 2.0.16 runtime classifier for this JVM"
                       {:os (System/getProperty "os.name") :arch Platform/ARCH
                        :candidates candidates :supplied (vec supplied)})))))
 
@@ -53,7 +53,7 @@
         jar-url (when (= "jar" (some-> resource .getProtocol))
                   (.getJarFileURL ^JarURLConnection (.openConnection resource)))]
     (when-not (= "file" (some-> jar-url .getProtocol))
-      (throw (ex-info "A local Copilot SDK 2.0.6 platform classifier JAR is required"
+      (throw (ex-info "A local Copilot SDK 2.0.16 platform classifier JAR is required"
                       {:classifier classifier})))
     (let [digest (MessageDigest/getInstance "SHA-256")
           expected (get classifier-sha256 classifier)
@@ -67,7 +67,7 @@
 (defn- extract-library! ^File [^ClassLoader loader]
   (let [classifier (host-classifier loader)
         prefix (str "native/" classifier "/")
-        root (Files/createTempDirectory "copilot-sdk-2.0.6-" default-attrs)
+        root (Files/createTempDirectory "copilot-sdk-2.0.16-" default-attrs)
         archive (.resolve root "classifier.jar")]
     ;; Until process exit, the library may open assets beside its own image.
     ;; Register parents before children: deleteOnExit removes in reverse order.
@@ -79,7 +79,7 @@
           (with-open [^InputStream in (entry "platform.properties")]
             (let [props (doto (Properties.) (.load in))]
               (when-not (and (= classifier (.getProperty props "classifier"))
-                             (= "1.0.119" (.getProperty props "version")))
+                             (= "1.0.129" (.getProperty props "version")))
                 (throw (ex-info "Unexpected Copilot runtime metadata" {:classifier classifier})))))
           (with-open [manifest (io/reader (entry "runtime-assets.list") :encoding "UTF-8")]
             (doseq [line (line-seq manifest)

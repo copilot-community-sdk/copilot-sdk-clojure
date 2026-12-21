@@ -43,10 +43,12 @@
    :parameters {:type "object" :properties {:files {:type "array" :items {:type "string"}}} :required ["files"]}
    :handler (fn [{:keys [files]} _] (str (count files) " files: " (str/join ", " files) "."))})
 
-(defn- approve-tools [{:keys [kind server-name tool-name]} _]
-  (if (or (and (= kind "mcp") (= server-name "samples") (= tool-name "samples-list_files"))
-          (and (= kind "custom-tool") (= tool-name "summarize_files")))
-    {:kind :approve-once}
+(defn- approve-tools [{:keys [kind server-name tool-name]} {:keys [host-auto-approval-allowed?]}]
+  (if (and host-auto-approval-allowed?
+           (or (and (= kind "mcp") (= server-name "samples") (= tool-name "samples-list_files"))
+               (and (= kind "custom-tool") (= tool-name "summarize_files"))))
+    {:kind :attributed :result {:kind :approve-once}
+     :decision-context {:source :host-policy :surface :sdk :outcome :auto-approved}}
     {:kind :reject}))
 
 (defn- python

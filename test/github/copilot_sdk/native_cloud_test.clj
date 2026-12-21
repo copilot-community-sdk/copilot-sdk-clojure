@@ -1248,6 +1248,100 @@
                                           :data {:requestId id :toolCallId id :toolName (or tool-name "apply_patch")
                                                  :arguments {:input id}}}}}))
 
+(deftest manual-permission-answer-waits-for-the-resumed-handler-to-abstain
+  (doseq [settled? [false true]]
+    (with-runtime {}
+      (fn [c send! next! reply!]
+        (let [started (a/chan 2)
+              hold (a/promise-chan)
+              tool {:name "busy" :handler (fn [_ ctx] (a/offer! started (:request-id ctx)) hold)}
+              opts {:tools {:definitions [tool]} :permissions {:on-request (constantly {:kind :no-result})}}
+              opening (future (sdk/resume-session!! c "s" opts))
+              _ (reply! (next!) {:sessionId "s"})
+              s (bounded opening)
+              emit! #(send! {:method "session.event" :params {:sessionId "s" :event %}})
+              answer {:request-id "p" :result {:kind :reject}}]
+          (try
+            (doseq [id ["one" "two"]] (request-tool! send! id "busy"))
+            (is (= (bounded (future (a/<!! (a/into #{} (a/take 2 started))))) #{"one" "two"}))
+            (let [events (sdk/subscribe s)
+                  _ (emit! {:type "permission.requested" :data {:requestId "p" :permissionRequest {:kind "read"}}})
+                  event (bounded (future (a/<!! events)))
+                  _ (a/close! events)
+                  waiting (promise)
+                  alts!! a/alts!!
+                  job (get @(:jobs (get @(:sessions (.-callbacks c)) "s")) [:permission "p"])
+                  result (future
+                           (with-redefs [a/alts!! (fn [ports & args]
+                                                   (when (some #{(:cancel job)} ports) (deliver waiting :waiting))
+                                                   (apply alts!! ports args))]
+                             (let [out (try (sdk/respond!! s :permission answer)
+                                            (catch Exception e (:type (ex-data e))))]
+                               (deliver waiting out)
+                               out)))]
+              (is (= (get-in event [:data :request-id]) "p"))
+              (is (= (bounded waiting) :waiting))
+              (if settled?
+                (emit! {:type "permission.completed" :data {:requestId "p"}})
+                (do
+                  (emit! {:type "external_tool.completed" :data {:requestId "one"}})
+                  (let [request (next!)]
+                    (is (= (:method request) "session.permissions.handlePendingPermissionRequest"))
+                    (is (= (:params request) {:sessionId "s" :requestId "p" :result {:kind "reject"}}))
+                    (reply! request {:success true}))))
+              (is (= (bounded result) (if settled? :not-pending {:success true}))))
+            (finally (a/close! hold))))))))
+
+(deftest a-permission-handler-cannot-wait-for-its-own-manual-handoff
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [session (promise)
+            attempted (promise)
+            handler (fn [_ {:keys [request-id]}]
+                      (deliver attempted
+                               (try (sdk/respond!! @session :permission {:request-id request-id :result {:kind :approve-once}})
+                                    (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))
+                      {:kind :reject})
+            opening (try-open c {:session-id "s" :permissions {:on-request handler}})]
+        (reply! (next!) {:sessionId "s"})
+        (deliver session (bounded opening))
+        (send! {:method "session.event" :params {:sessionId "s" :event {:type "permission.requested"
+                                                                       :data {:requestId "p" :permissionRequest {:kind "read"}}}}})
+        (is (= (bounded attempted) :not-pending))
+        (let [reply (next!)]
+          (is (= (get-in reply [:params :result]) {:kind "reject"}))
+          (reply! reply {:success true}))))))
+
+(deftest a-future-started-by-a-permission-handler-can-wait-for-abstention
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [session (promise) responding (promise) admission (promise)
+            alts!! a/alts!!
+            handler (fn [_ {:keys [request-id]}]
+                      (deliver responding
+                               (future
+                                 (with-redefs [a/alts!! (fn [ports & args]
+                                                          (when (identical? (first ports) (:closed (.-registration @session)))
+                                                            (deliver admission :waiting))
+                                                          (apply alts!! ports args))]
+                                   (try (sdk/respond!! @session :permission {:request-id request-id :result {:kind :reject}})
+                                        (catch clojure.lang.ExceptionInfo e (deliver admission (:type (ex-data e))))))))
+                      ;; Keep the handler active until its future enters admission.
+                      (bounded admission)
+                      {:kind :no-result})
+            opening (try-open c {:session-id "s" :permissions {:on-request handler}})]
+        (reply! (next!) {:sessionId "s"})
+        (deliver session (bounded opening))
+        (send! {:method "session.event" :params {:sessionId "s" :event {:type "permission.requested"
+                                                                       :data {:requestId "p" :permissionRequest {:kind "read"}}}}})
+        (let [state (bounded admission)]
+          (is (= state :waiting))
+          (when (= state :waiting)
+            (let [request (next!)]
+              (is (= (:params request) {:sessionId "s" :requestId "p" :result {:kind "reject"}}))
+              (reply! request {:success true})
+              (is (= (bounded (bounded responding)) {:success true})))))))))
+
 (deftest live-tool-replacements-take-effect-in-frame-order
   (with-runtime {}
     (fn [c send! next! reply!]
@@ -2821,6 +2915,127 @@
         (is (= (:id (next!)) "reader-fence-2"))
         (is (nil? (bounded (future (a/<!! later)))))))))
 
+(deftest model-switches-wait-for-the-runtime-or-session-retirement
+  (with-runtime {}
+    (fn [c _ next! reply!]
+      (let [opening (try-open c {:session-id "s"})
+            _ (reply! (next!) {:sessionId "s"})
+            s (bounded opening)
+            timer a/timeout
+            expire (a/chan)
+            change (with-redefs [a/timeout (fn [^long ms] (if (= 60000 ms) expire (timer ms)))]
+                     (sdk/switch-model! s "small" {:compaction-decision :compact}))
+            request (next!)]
+        (a/close! expire)
+        (let [ping (sdk/ping c)]
+          (reply! (next!) {:message "still open"})
+          (is (= (sdk/await!! ping) {:message "still open"})))
+        (reply! request {:status "applied" :modelId "small"})
+        (is (= (bounded (future (a/<!! change))) {:ok {:status :applied :model-id "small"}}))
+        (let [pending (mapv (fn [_] (let [op (sdk/set-model! s "large")] (next!) op)) (range 64))
+              overflow (sdk/switch-model! s "excess")
+              close (future (sdk/close!! s))
+              detach (next!)]
+          (is (= (:method detach) "session.detach"))
+          (when (= (:method detach) "session.detach")
+            (reply! detach {:success true})
+            (bounded close)
+            (is (= (-> (bounded (future (a/<!! overflow))) :error ex-data) {:type :model-switch-capacity :limit 64}))
+            (is (= (bounded (future (mapv #(-> (a/<!! %) :error ex-data :type) pending)))
+                   (vec (repeat 64 :session-closed))))))))))
+
+(deftest model-switch-confirmation-is-not-a-successful-set
+  (with-runtime {}
+    (fn [c _ next! reply!]
+      (let [opening (try-open c {:session-id "s"})
+            _ (reply! (next!) {:sessionId "s"})
+            session (bounded opening)
+            params {:sessionId "s" :modelId "small"}
+            confirmation {:status "confirmation_required" :deferred false :modelId "current"
+                          :confirmation {:targetModelDisplayName "Small" :currentTokens 2000 :targetLimit 1000
+                                         :longContextLimit 4000 :historyConversionModelDisplayName "Current"}}
+            expected {:status :confirmation-required :deferred? false :model-id "current"
+                      :confirmation {:target-model-display-name "Small" :current-tokens 2000 :target-limit 1000
+                                     :long-context-limit 4000 :history-conversion-model-display-name "Current"}}
+            exchange (fn [ch request result]
+                       (let [frame (next!)]
+                         (is (= (select-keys frame [:method :params])
+                                {:method "session.model.switchTo" :params request}))
+                         (reply! frame result)
+                         (bounded (future (a/<!! (a/into [] ch))))))]
+        (let [[{:keys [error]} :as outcomes] (exchange (sdk/set-model! session "small") params confirmation)]
+          (is (= (count outcomes) 1))
+          (is (= (select-keys (ex-data error) [:type :result])
+                 {:type :model-switch-confirmation-required :result expected})))
+        (is (= (exchange (sdk/switch-model! session "small") params confirmation) [{:ok expected}]))
+        (is (= (exchange (sdk/switch-model! session "small" {:compaction-decision :cancel})
+                         (assoc params :compactionDecision "cancel") {:status "cancelled" :modelId "current"})
+               [{:ok {:status :cancelled :model-id "current"}}]))
+        (is (= (exchange (sdk/switch-model! session "small" {:compaction-decision :compact})
+                         (assoc params :compactionDecision "compact")
+                         {:status "applied" :deferred true :queueId "q" :modelState {:modelId "current"}})
+               [{:ok {:status :applied :deferred? true :queue-id "q" :model-state {:model-id "current"}}}]))
+        (is (= (exchange (sdk/switch-model! session "small") params {:status "unchanged"})
+               [{:ok {:status :unchanged}}]))
+        (is (= (exchange (sdk/switch-model! session "small") params
+                         {:deferred true :queueId "q" :modelState {:pendingAutoTier nil}})
+               [{:ok {:deferred? true :queue-id "q" :model-state {:pending-auto-tier nil}}}]))
+        (doseq [bad [(assoc-in confirmation [:confirmation :currentTokens] "abc")
+                     (update confirmation :confirmation dissoc :targetLimit)
+                     (assoc-in confirmation [:confirmation :longContextLimit] nil)
+                     {:status "applied" :modelId false}
+                     {:status "applied" :deprecationWarnings [3]}
+                     {:status "applied" :modelState {:modelId nil}}]]
+          (let [[{:keys [error]}] (exchange (sdk/switch-model! session "small") params bad)]
+            (is (= (:type (ex-data error)) :invalid-model-switch-result))))))))
+
+(deftest permission-invocations-distinguish-host-assisted-and-human-approval
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [observed (a/chan 1)
+            handler (fn [_ ctx]
+                      (a/offer! observed ctx)
+                      (if (:can-accept-assisted-approval? ctx) (sdk/accept-assisted-approval) {:kind :reject}))
+            opening (try-open c {:session-id "s" :permissions {:on-request handler}})
+            _ (reply! (next!) {:sessionId "s"})
+            session (bounded opening)
+            fields (juxt :host-auto-approval-allowed? :can-accept-assisted-approval? :requires-human-approval?)]
+        (doseq [[id data expected]
+                [["unmanaged" {} [true false false]]
+                 ["managed" {:permissionRequest {:kind "read" :managedApprovalRequired true}} [false false true]]
+                 ["bypass" {:promptRequest {:kind "commands" :requestSandboxBypass true}} [false false true]]
+                 ["null" {:approvalPolicy nil} [false false true]]
+                 ["malformed" {:approvalPolicy {:hostAutoApprovalAllowed "true" :canAcceptAssistedApproval 1}} [false false true]]
+                 ["neither" {:approvalPolicy {:hostAutoApprovalAllowed false :canAcceptAssistedApproval false}} [false false true]]
+                 ["host" {:approvalPolicy {:hostAutoApprovalAllowed true :canAcceptAssistedApproval false}
+                          :promptRequest {:kind "path" :accessKind "shell" :paths ["file"]
+                                          :fullCommandText "cat file" :intention "Read file"}} [true false false]]
+                 ["assisted" {:permissionRequest {:kind "read" :managedApprovalRequired true}
+                              :approvalPolicy {:hostAutoApprovalAllowed false :canAcceptAssistedApproval true}
+                              :programToolCallId "program"} [false true false]]]]
+          (let [event {:id id :type "permission.requested"
+                       :data (merge {:requestId id :permissionRequest {:kind "read"}} data)}]
+            (send! {:method "session.event" :params {:sessionId "s" :event event}})
+            (let [ctx (bounded (future (a/<!! observed)))]
+              (is (= (fields ctx) expected) id)
+              (is (= (:program-tool-call-id ctx) (:programToolCallId data)))
+              (when (= id "host")
+                (is (= (:prompt-request ctx) {:kind "path" :access-kind "shell" :paths ["file"]
+                                              :full-command-text "cat file" :intention "Read file"}))))
+            (let [answer (next!)
+                  decision (if (= id "assisted")
+                             {:result {:kind "approve-once"}
+                              :decisionContext {:source "assisted_approval" :surface "sdk" :outcome "auto_approved"}}
+                             {:result {:kind "reject"}})]
+              (is (= (:method answer) "session.permissions.handlePendingPermissionRequest"))
+              (is (= (:params answer) (assoc decision :sessionId "s" :requestId id)))
+              (reply! answer {:success true}))
+            (when (= id "assisted")
+              (let [history (sdk/history session)]
+                (reply! (next!) {:events [event]})
+                (is (= (get-in (bounded (future (a/<!! history))) [:ok 0 :data :approval-policy])
+                       {:host-auto-approval-allowed false :can-accept-assisted-approval true}))))))))))
+
 (deftest shell-read-only-metadata-reaches-callbacks-and-history
   (with-runtime {}
     (fn [c send! next! reply!]
@@ -3440,6 +3655,22 @@
 
 (defn- session-event! [send! type data]
   (send! {:method "session.event" :params {:sessionId "s" :event {:type type :id type :data (assoc data :requestId type)}}}))
+
+(deftest oauth-refresh-preserves-configured-scope-without-a-static-client
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [seen (promise)
+            opening (try-open c {:session-id "s" :mcp {:on-auth-request (fn [request _]
+                                                                          (deliver seen request)
+                                                                          {:kind :cancelled})}})]
+        (reply! (next!) {:sessionId "s"})
+        (reply! (next!) {})
+        (bounded opening)
+        (session-event! send! "mcp.oauth_required" {:reason "refresh" :configuredScope "read write"})
+        (is (= (:configured-scope (bounded seen)) "read write"))
+        (let [answer (next!)]
+          (is (= (:params answer) {:sessionId "s" :requestId "mcp.oauth_required" :result {:kind "cancelled"}}))
+          (reply! answer {:success true}))))))
 
 (deftest broadcast-workers-and-observers-cannot-close-their-client
   (let [released (atom 0)]

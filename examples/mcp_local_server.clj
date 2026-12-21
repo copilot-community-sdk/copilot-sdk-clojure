@@ -38,9 +38,10 @@
                  :models [{:provider provider-name :id "chat" :model-id model :wire-model model}]}
      :tools {:available-tools []} :github {:capi {:enabled? false}}}))
 
-(defn- approve-list-files [{:keys [kind server-name tool-name]} _]
-  (if (and (= kind "mcp") (= server-name "samples") (= tool-name "samples-list_files"))
-    {:kind :approve-once}
+(defn- approve-list-files [{:keys [kind server-name tool-name]} {:keys [host-auto-approval-allowed?]}]
+  (if (and host-auto-approval-allowed? (= kind "mcp") (= server-name "samples") (= tool-name "samples-list_files"))
+    {:kind :attributed :result {:kind :approve-once}
+     :decision-context {:source :host-policy :surface :sdk :outcome :auto-approved}}
     {:kind :reject}))
 
 (defn- python

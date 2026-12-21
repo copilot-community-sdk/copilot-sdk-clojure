@@ -320,20 +320,59 @@ the middle column. Querying state does not wait for that state to change.
 | `(status client)` | The runtime reports its current status. | Map with `:version`, `:protocol-version` and optional experimental `:host-diagnostics`. This does not enable diagnostics. |
 | `(ping client)` or `(ping client message)` | The runtime replies to the control request; no model runs. | Response fields include `:message`, `:timestamp`, and `:protocol-version` when reported. |
 | `(auth-status client)` | The runtime reports its current authentication state; it does not sign in. | Status map, including `:authenticated?` when reported. |
-| `(list-models client)` | A cached list is available or the shared lookup finishes. | Vector of models. Each caller gets a separate channel; closing it does not cancel other callers. Successful lookups are cached per client. New calls fail once shutdown starts. |
+| `(list-models client)` | A cached list is available or the shared lookup finishes. | Vector of conversation models, not decision models. Entries can include `:issues` and `:custom-model` metadata. Each caller gets a separate channel; closing it does not cancel other callers. Successful lookups are cached per client. New calls fail once shutdown starts. |
 | `(set-extension-host-state-notifications! client enabled?)` | The runtime acknowledges the boolean notification setting. | `nil`. Subscribe with `extension-host-state-events` before enabling. Other application callbacks are unchanged. |
 | `(list-sessions client)` or `(list-sessions client filters)` | The runtime returns its current listing. | Vector of metadata. Optional string filters: `:cwd`, `:git-root`, `:repository`, `:branch`. |
 | `(last-session-id client)` | The runtime answers the lookup. | Most recently updated session ID, or `nil`. |
 | `(session-metadata client id)` | The runtime answers for this ID. | Metadata or `nil` if absent. Pass a nonblank ID string, not a handle. An invalid ID fails only this lookup. `:start-time` and `:modified-time` are `java.time.Instant` values. |
 | `(abort! session)` | The runtime acknowledges the session abort, not when all listeners finish. | `nil`. This affects active session work, not just the local wait. |
 | `(history session)` or `(history session view)` | The runtime returns its current history, not when an ongoing turn finishes. | Vector of events. Select `:idiom` (default) or `:raw`. |
-| `(set-model! session model)` or `(set-model! session model tuning)` | The runtime processes the model switch. | `nil`. `model` is a string. Omit tuning to change only the selection. |
+| `(set-model! session model)` or `(set-model! session model tuning)` | The runtime accepts the change without asking for confirmation. | `nil`. If the switch needs confirmation, `await!!` throws with `:type :model-switch-confirmation-required` and the switch `:result` in `ex-data`. |
+| `(switch-model! session model)` or `(switch-model! session model tuning)` | The runtime reports the outcome, including any need for confirmation. | Map with the reported `:status` (`:applied`, `:unchanged`, `:confirmation-required` or `:cancelled`), `:model-id`, `:deferred?`, `:queue-id`, `:model-state` and `:confirmation`. Omitted fields stay absent. |
 | `(set-tools! session definitions)` **Experimental** | The runtime accepts this client's complete replacement set. | `nil`. See [tool and permission callbacks](#tool-and-permission-callbacks). |
 | `(log! session message)` or `(log! session message options)` | The runtime acknowledges the timeline entry, not when subscribers read it. | `nil`. Optional `:level` is `:info`, `:warning`, or `:error`; `:ephemeral? true` omits the entry from saved history. |
 | `(elicit! session form)` | The UI host answers, not when the form appears. | `:action` (`:accept`, `:decline`, `:cancel`), optional `:content` and optional `:_meta`. Preserves host JSON keys. Requires the advertised UI capability; does not read stdin. |
 
-`set-model!` accepts `:reasoning-effort`, `:reasoning-summary`, `:context-tier`,
-and `:model-capabilities` in its tuning map. Use `[:inference :capabilities]`
+Use `switch-model!` when you need to know whether the model changed.
+A deferred change waits for the current turn or another queued change.
+The reported model can still be the previous one. Do not resend the request
+because it was deferred.
+
+Compaction can take another model call, so neither switch function has a
+local timeout. A client can have 64 unanswered switches across both functions.
+An excess request fails with `:model-switch-capacity` before submission.
+A reply or session retirement releases the slot. Closing the result channel
+does not cancel the switch. If you stop waiting, keep the channel to read
+the outcome later. Closing the session ends outstanding waits but cannot
+undo a change the runtime already made.
+
+```clojure
+(require '[copilot.sdk :as copilot])
+
+(defn decline-switch-if-asked [session model]
+  (let [result (copilot/await!! (copilot/switch-model! session model))]
+    (if (= :confirmation-required (:status result))
+      (copilot/await!! (copilot/switch-model! session model {:compaction-decision :cancel}))
+      result)))
+```
+
+Compaction summarizes earlier messages to fit the new model. A confirmation
+leaves the model unchanged. Inspect `:current-tokens` and `:target-limit`
+in `:confirmation`. Repeat the switch with the same tuning and
+`:compaction-decision :compact` to proceed, or `:cancel` to keep the model
+and history. If `:long-context-limit` is present, you can instead request
+`:context-tier :long-context`. Only `switch-model!` accepts a decision.
+
+If the new model cannot read an existing compacted history, converting it
+to text costs one extra model request. With `[:github :interactive-user?]`
+set to `true` at creation, the runtime asks first and identifies the model
+in `:history-conversion-model-display-name`. Otherwise it can convert
+automatically. Pass `:compaction-decision :cancel` on the first request
+to rule out that conversion.
+
+Both functions take a model ID string and an optional tuning map with
+`:reasoning-effort`, `:reasoning-summary`, `:context-tier`, and
+`:model-capabilities`. Use `[:inference :capabilities]`
 for the same capability override at session open. Its `:supports` map can set
 `:vision?`, `:tool-calls?`, `:reasoning-effort?`, and `:adaptive-thinking`.
 Its `:limits` map can set token or vision limits. An override describes a
@@ -526,18 +565,37 @@ the saved conversation.
 | `:inference` | `:reasoning-effort` string, `:reasoning-summary` keyword, `:context-tier`, and named provider/model vectors. | The named catalog is experimental upstream. `:default-provider` accepts a name or explicit `nil`. See [Getting started](../getting-started.md) for a complete catalog. |
 | `:events` | `:streaming?`, `:include-sub-agent-streaming-events?`, optional `(fn [event] ...)` at `:on-event`. | Streaming is not requested unless configured. Each client has 16 `:on-event` workers; [subscriptions](#events-and-history) do not use them. |
 | `:execution` | `:max-tool-turns` is an integer from 0 to 4294967295. Each logical model turn counts, even if it requests no tools. Retries within a turn and auxiliary model calls do not count. | Omit for no cap on create or to retain the saved limit on resume. Zero prevents the first primary call. Local sessions only; not supported by Fusion. |
-| `:tools` | Vectors `:available-tools`, `:excluded-tools`, `:definitions`; optional `:search` and `:large-output` maps. | `:empty` requires an explicit `:available-tools` on create **and** resume. `[]` means no tools; a bare `"*"` is not an allowlist. |
-| `:permissions` | `:on-request` takes a request and invocation context. | Omitting a handler does **not** mean approve. |
+| `:tools` | Vectors `:available-tools`, `:excluded-tools`, `:definitions`; optional `:search`, `:large-output`, `:image-generation` and `:programmatic-tool-calling` maps. | `:empty` requires an explicit `:available-tools` on create **and** resume. `[]` means no tools; a bare `"*"` is not an allowlist. |
+| `:permissions` | `:on-request` takes a request and invocation context. | Without a handler on this or another connection, the runtime denies requests that need approval. For [manual answers](#tool-and-permission-callbacks), return `{:kind :no-result}`. |
 | `:github` | Session `:token` or `:token-provider`; `:capi` options include `:enabled?` and `:auto-tier`. | No provider callback unless registered. Do not specify both session token forms. |
 | `:interaction` | `:commands` vector and callbacks for user input, elicitation, shell authentication, plan exit, or automatic mode changes. Boolean `:auto-mode-recovery?` requests recovery of an active request. | No implicit user decision. Recovery is not requested by default. Re-register callbacks after detach. |
 | `:hooks` | `:handlers` map, `:directories` vector, `:enable-repository-hooks?` and `:enable-host-hooks?` booleans. | Repository hooks default off in `:empty`. Host-discovered user/plugin hooks default on; disabling them does not disable application callbacks or managed-policy hooks. |
 | `:mcp` | `:servers` map keyed by server name strings, `:disabled-servers` vector, `:on-auth-request` callback. | Stdio MCP servers execute a command; HTTP/SSE servers contact an endpoint. Only configure trusted servers. No MCP server is needed to load the SDK. |
 | `:agents` | `:definitions` vector with `:name` and `:prompt`, `:selected`, and discovery directories. | Do not infer tool permissions from a custom agent's name. |
 | `:system-message` | Map with `:mode` `:append`, `:replace`, or `:customize`; `:replace` requires `:content`. | `:empty` removes the environment-context prompt section by default. |
-| `:filesystem`, `:git`, `:instructions`, `:skills`, `:plugins` | Group filesystem roots, Git access, instruction or skill discovery, and plugin directories. | Grant discovery access deliberately. No separate runtime process isolates what you grant. |
-| `:policy` | `:allowed-models` vector; `:managed-settings` map; managed-model policy options. | Set permissions and allowed models for the application rather than relying on a prompt. |
+| `:filesystem` | `:additional-directories` is a vector of paths. `:trust-working-directory` accepts `:session` on create or resume, or `:user` on create only. | Omit to leave trust unchanged. Only declare trust the application obtained for an explicit, absolute `:working-directory` that exists locally. Not for cloud sessions or an application-owned session filesystem. |
+| `:extensions` | `:require-repository-trust?` is a boolean. Set it to `true` to require trust before loading project extensions and repository-enabled plugin extensions. | Omission uses launch approval on create or after a runtime restart. Resuming a loaded session keeps its setting. |
+| `:instructions` | `:include-additional-directories?` loads always-on instructions from the folders in `[:filesystem :additional-directories]`, not their parents. | Defaults to `false`. Cannot be enabled with an application-owned session filesystem. |
+| `:git`, `:skills`, `:plugins` | Group Git access, skill discovery and plugin directories. | Grant discovery access deliberately. No separate runtime process isolates what you grant. |
+| `:policy` | `:allowed-models` vector; `:managed-settings` map; managed-model policy options. | `[:managed-settings :permissions :disable-bypass-permissions-mode]` accepts `true` to prevent bypass, `false` or omission for no added restriction, or a legacy policy string. Unknown strings restrict bypass. Other policy layers still apply. |
 | `:state` | `:infinite-sessions` with `:enabled?` and optional compaction thresholds; memory, storage, and session filesystem options. `[:memory :store-memory]` is an [experimental local-session callback](#application-owned-memory-writes-experimental). | Closing a session does not delete its persisted history. Omit the writer for built-in memory behavior. |
 | `:suppress-resume-event?`, `:allow-transcript-recovery?`, `:continue-pending-work?` | Resume-only booleans. | Omit to leave the runtime behavior unchanged. |
+
+Working-directory trust makes repository configuration eligible to load. It
+does not approve tool calls or grant access to secrets. `:user` persists the
+grant after initialization. `:session` lasts only in the current runtime.
+After a restart, supply session trust and the extension trust requirement
+again. The create-only `[:instructions :refresh-custom-instructions?]`
+invalidates the discovery cache, not instructions already loaded by other sessions.
+
+Set these tool options on create or resume, not with `set-tools!`. They do
+not replace the tool allowlist or permission checks. Supply them again after
+a runtime restart.
+
+| Key under `:tools` | Type and use | Default or omission |
+|---|---|---|
+| `:image-generation` | Map of optional booleans. `:enabled?` allows generation with an authorized Copilot image model, not a BYOK model. `:watermark?` requests a visible label. `:save-to-disk?` saves results under the session's `images` directory. | Disabled on create and cold resume; a loaded session keeps its setting. The user's watermark preference applies by default. Saving defaults to `true` when local session storage exists. Neither switch enables generation. |
+| `:programmatic-tool-calling` | Map with optional boolean `:enabled?`. The `run_program` tool lets the model call other tools from a short program. | Normally off. A runtime setting can enable it when omitted; pass `false` to keep it off. |
 
 For `:system-message` customization, look up section identifiers and descriptions
 in `copilot.sdk.specs/system-message-sections`. For example:
@@ -570,9 +628,10 @@ readiness. Informational messages and replayed requests or aborts do not
 delay decisions. A replayed completion or hook resolution still counts.
 The same rule applies when sending the first callback reply or retrying a
 rejected one. A live completion or abort suppresses an unsent result.
-It does not wait for application handlers to finish. If the router cannot
-reach that point in ten seconds, the manual reply fails without sending; an
-automatic admission timeout fails a still-active session. A timeout after
+The SDK does not wait for unrelated handlers. A manual permission answer
+also waits for its own handler to abstain. These checks share a ten-second
+deadline. On timeout, the manual reply fails without sending; an automatic
+admission timeout fails a still-active session. A timeout after
 a confirmed release does not discard observations already accepted. A restored
 request can be answered by ID even when the runtime did not re-emit it, until
 a live session-wide abort. New requests emitted after the abort can still be
@@ -659,12 +718,14 @@ or other callbacks, and the caller can retry the ID after rollback. These are pr
 guarantees, not a live cloud service or entitlement test.
 
 **Configuration limits.** The named BYOK catalog supports provider/model
-definitions and fixed credentials, not upstream's experimental rotating
-bearer-token callback. Session `[:github :token-provider]` is a different
-contract. The Clojure SDK does not expose experimental startup sandbox or
-permission options, diagnostics configuration, extension-source overrides,
-host-policy prechecks, or tool progress callbacks. Reading an open result or status diagnostic
-does not grant permission to set them. A permission handler is not a sandbox.
+definitions and fixed credentials, not rotating bearer tokens or request
+rewrite controls. Session `[:github :token-provider]` is a different contract.
+Experimental startup permission modes, sandbox settings and overrides,
+diagnostics configuration, extension-source overrides, host-policy prechecks
+and tool progress callbacks are not available. The same applies to decision
+models, service tiers, Fusion feedback, tool target bindings, image retention
+limits and parking Autopilot for a permission decision. Receiving an event
+does not imply support for configuring its source.
 
 ### MCP servers and custom agents
 
@@ -697,10 +758,11 @@ a JSON Schema in `:parameters`, and a `(fn [arguments invocation] ...)`
 handler. The invocation includes the session and tool-call IDs and a
 `:cancelled?` function. A handler can return text. An automatic permission
 callback also receives the pending `:request-id` in its invocation context.
-Check the operation and its arguments before returning `{:kind :approve-once}`;
-use `{:kind :reject}` for other requests.
+Check the operation and its arguments before considering any approval.
 
 ```clojure
+(require '[copilot.sdk :as copilot])
+
 (defn lookup-options [entries]
   {:tools
    {:available-tools ["custom:lookup"]
@@ -710,10 +772,17 @@ use `{:kind :reject}` for other requests.
                    :handler (fn [{:keys [key]} _] (get entries key "not found"))}]}
    :permissions
    {:on-request
-    (fn [{:keys [kind tool-name args]} _]
-      (if (and (= kind "custom-tool") (= tool-name "lookup") (contains? entries (:key args)))
-        {:kind :approve-once}
-        {:kind :reject}))}})
+    (fn [{:keys [kind tool-name args]} invocation]
+      (cond
+        (not (and (= kind "custom-tool") (= tool-name "lookup") (contains? entries (:key args))))
+        {:kind :reject}
+
+        (:can-accept-assisted-approval? invocation) (copilot/accept-assisted-approval)
+        (:host-auto-approval-allowed? invocation)
+        {:kind :attributed :result {:kind :approve-once}
+         :decision-context {:source :host-policy :surface :sdk :outcome :auto-approved}}
+
+        :else {:kind :user-not-available}))}})
 ```
 
 Pass this map, together with explicit model configuration, to `with-session`.
@@ -721,6 +790,23 @@ Tool execution and permission decisions run in the application. In a shared
 service, each tool handler must check that the authenticated caller may perform
 the requested operation. A model credential does not replace that check. Do
 not attribute an automated decision to a person.
+
+The runtime distinguishes its own recommendation (Assisted Permissions)
+from your application's policy. The invocation gives you three booleans:
+
+| Key | Meaning |
+|---|---|
+| `:can-accept-assisted-approval?` | You can return `(copilot/accept-assisted-approval)` to approve once and credit Assisted Permissions. |
+| `:host-auto-approval-allowed?` | The application can approve under its own policy. Use `:host-policy` attribution as above. An unattributed approval can be recorded as a user decision. |
+| `:requires-human-approval?` | Neither automated path is permitted. Ask a person or decline. |
+
+The SDK reads `:approval-policy` from `:copilot/permission.requested`.
+If it is absent, Assisted approval is unavailable. The application can
+approve automatically only if neither the raw request nor `:prompt-request`
+requires managed approval or a sandbox bypass. Explicit `nil` permits neither
+path. A path prompt can include `:full-command-text` and `:intention`.
+For calls inside `run_program`, `:program-tool-call-id` identifies the parent
+program. Do not resume the child call separately.
 
 **Experimental: replace tools on an open session.** Pass the same definitions
 vector you would pass on create or resume. An empty vector removes this
@@ -851,12 +937,19 @@ you can correct the answer on the same live handle unless the request has
 since completed or been aborted. Do not retry an ambiguous delivery. A
 `{:kind :no-result}` abstention is not a manual resolution.
 
-On create, omitting `:on-request` does not advertise an application permission
-handler. On resume, the runtime can send **new** permission requests even
-without that handler. Observe `:copilot/permission.requested` and pass its
-`[:data :request-id]` to `respond!!` from an application thread. If nobody
-answers, the tool can remain pending. A local wait timeout does not deny
-permission or abort the turn.
+On **both create and resume**, omitting `:on-request` means this client
+does not handle new requests. If no other client handles them, the runtime
+denies requests that need approval as `user-not-available` without emitting
+`:copilot/permission.requested`. To answer later, register
+`:permissions {:on-request (constantly {:kind :no-result})}` on each open.
+Pass the event's `[:data :request-id]` to `respond!!` from an application
+thread. You can do this as soon as you receive the event. If the handler
+is still queued or running, `respond!!` waits for it to abstain. An automatic
+answer, completion or abort prevents a second answer. Do not call `respond!!`
+from the handler itself. You can hand the answer to a separate `future`,
+but return `{:kind :no-result}` without waiting for that future. A local
+wait timeout does not deny permission or abort the turn.
+See [manual-tool-resume](../../examples/manual_tool_resume.clj).
 
 After a successful detach or delete acknowledgment, a late runtime reply
 cannot turn an unanswered turn request into success. Without an
@@ -950,14 +1043,20 @@ capability. A recovery offer has a nested `:auto-mode-recovery` map with
 is false, `:yes-always` is treated as `:no`. Without recovery, a switch
 request can apply to future messages rather than the current one.
 
-An MCP OAuth handler at
-`[:mcp :on-auth-request]` takes a request and invocation context. It can supply
-an access token or cancel; hand refresh back to the runtime only when the
+An MCP OAuth handler at `[:mcp :on-auth-request]` takes a request and
+invocation context. The request can include `:configured-scope`, a
+space-separated string of scopes to use if the server did not specify them.
+A `:reason` of `"refresh"` can arrive **before** a tool permission request.
+Do not wait for permission before answering. Supply an access token or
+cancel; hand refresh back to the runtime only when the
 request advertises `:runtime-refresh-supported`. If supplied, `:expires-in`
 must be a positive integer in seconds. An invalid lifetime cancels the
 request without sending the token. If the runtime explicitly rejects a token
 reply as invalid parameters, the SDK sends one cancellation, not the token
 again. MCP OAuth does not authenticate the Clojure-to-Rust connection.
+In `:empty` mode, `[:mcp :oauth-token-storage]` defaults to `:in-memory`.
+Otherwise, omission lets a loaded session keep its current storage.
+Specify `:in-memory` or `:persistent` when the choice matters.
 
 ### Session hooks
 
@@ -1167,6 +1266,10 @@ from an attachment, a model response, or a message's source.
 | `:response-schema` | JSON Schema map | Omit for normal text. A structured wait requires a nonblank final root assistant response without tool requests; otherwise it fails. The result is still an event, not a parsed JSON map. |
 | `:source`, `:display-prompt`, `:client-turn-id`, `:request-headers` | Source (`:user`, `:system`, agent or automation ID map), display string, application turn ID, string-to-string headers | Omit unless needed. |
 
+A steering message from any source can replace the turn's `:client-turn-id`
+for subsequent MCP calls. A visible user steering message without an ID
+clears it. Resume does not restore this in-memory ID.
+
 For example, allow one model turn on an open local session:
 
 ```clojure
@@ -1327,6 +1430,15 @@ For usage events, an absent `:cache-read-tokens` does not mean the provider
 reported zero. Session errors can include `"empty_turn"` or
 `"static_context_blocked"` in `:error-code`; inspect the code rather than
 parsing the message.
+
+In live events and history, `:copilot/user.message` can include an
+`:actor-login` (string or explicit `nil`) and ordered `:host-instructions-before`
+and `:host-instructions-after` vectors. Each instruction has `:message-id`,
+`:role` (`"system"` or `"developer"`) and `:content`. These are observations,
+not extra message options. `:copilot/session.skills_loaded` can report
+`:truncation` and mark individual skills `:truncated`. A session error can
+include `:retry-after-seconds`; `:copilot/model.call_failure` can report
+the transport failure class and operation. Missing values are not defaults.
 
 ## Historical reference links
 

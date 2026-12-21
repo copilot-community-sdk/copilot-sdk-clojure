@@ -59,6 +59,11 @@
           (recur (cons [parent-key (assoc parent-out at out) more] (next parents)))
           (first out))))))
 
+(defn absolute-host-path? [path]
+  (and (string? path)
+       (try (.isAbsolute (.toPath (java.io.File. ^String path)))
+            (catch java.nio.file.InvalidPathException _ false))))
+
 (defn auto-tier-identifier?
   "True for nonempty identifiers without ECMAScript whitespace or control characters."
   [value]

@@ -1,0 +1,169 @@
+{:baseline "native_2_0_6_delta.edn"
+ :clojure-base "5d22edfec83a587237be0642e1376b4200ec34cd"
+ :tag "v2.0.16" :snapshot-tag "sdk-snapshot/v2.0.16" :commit "14faabdd6c979854d1302eb4468a48efbfb810c4"
+ :release {"sdkVersion" "2.0.16" "sourceSha" "ecf8083e4444723d3ae0452d5424effe97e0645c"
+           "runtimeVersion" "1.0.129" "channel" "latest" "promotion" true}
+ :schema-archive {:asset "github-copilot-1.0.129-linux-x64.tgz"
+                  :sha256 "1024a7b2e52576173bb07773a19078d38500110f46d72ec6b167de18020f9e03"
+                  :manifest "https://github.com/github/copilot-cli/releases/download/v1.0.129/SHA256SUMS.txt"}
+ :protocol 4
+ :event-source-blob "a61991b5be86e05617ff1f45c1a778808874c403"
+ :added-root-values {:stable #{ModelSwitchConfirmationRequiredError acceptAssistedApproval}
+                     :experimental #{DecisionError}}
+ :removed-root-values {:experimental #{CopilotDecisions decisionErrorData decisionErrorKind}}
+ :added-root-types
+ {:stable #{ModelSwitchCompactionDecision ModelSwitchConfirmation ModelSwitchToResult PermissionHandlerInvocation
+            ProgrammaticToolCallingConfig ResumeSessionFilesystemOptions}
+  :experimental #{CanvasActionContext CanvasCallbackSession CanvasCloseContext CanvasOpenContext CanvasSessionContext
+                  CopilotDecisions HostPublicIdentity HostSealingKey ModelCustomModel ModelSetServiceTierResult
+                  ServiceTier ServiceTierOptions ToolTargetBinding}
+  :generated-only
+  #{AccountAuthenticateAdvanceRequest AccountAuthenticateBeginRequest AccountAuthenticateFailure AccountAuthenticateFlow
+    AccountAuthenticateStep AccountGetActiveResult AccountList AccountLogoutRequest AccountSetActiveRequest
+    AuthenticateInteraction AuthenticateMethod ConnectorEndpoints ConnectorPayerSelectionRequirement ConnectorSsoOwner
+    ConnectorSsoOwnerType ConnectorSsoRecovery ConnectorSsoRequirement DiscoveredExtensionCanvas IndexKind IndexRequestOutcome
+    IndexRequestParams IndexRequestResult NextActionInteractionAction NextActionPredictionOptions
+    NextActionPredictionReportInteractionRequest NextActionPredictionReportSessionsRequest NextActionPredictionSuggestResult
+    NextActionPredictionUpdateInputRequest NextActionReportedSession NextActionReportedTurn SandboxFixCommand
+    SandboxHostCapability SandboxHostCapabilityName SandboxHostSupport SandboxInstallPlan SandboxRequirement
+    SandboxRequirementFix SandboxRequirementKind SandboxRequirementStatus SandboxRequirementsReport
+    SandboxRequirementsVerification SandboxVerificationCheck SessionSuspendRequest}}
+ :removed-root-types
+ {:experimental #{DecisionCallOptions DecisionsAskResultWithNames YesNoOptions YesNoResult}
+  :generated-only #{AccountsGetActiveResult AccountsList AccountsListRequest AccountsLogoutRequest AccountsSetCredentialsRequest
+                    AccountsSwitchActiveRequest AuthLoginAccount AuthLoginAdvanceRequest AuthLoginBeginRequest AuthLoginBegun
+                    AuthLoginCancelRequest AuthLoginMethod AuthLoginMode AuthLoginResultDto AuthLoginResultStatus AuthLoginStep
+                    SessionAccountsLogoutResult}}
+ :added-extension-types
+ {:experimental #{CanvasActionContext CanvasCallbackSession CanvasCloseContext CanvasHostContextCapabilities
+                  CanvasOpenContext CanvasSessionContext}}
+ :added-methods {CopilotClient {listDecisionModels :experimental}
+                 CopilotSession {switchModel :stable setServiceTier :experimental}}
+ :added-option-fields
+ {ResumeSessionOptions {filesystem :stable}
+  ResumeSessionFilesystemOptions {trustWorkingDirectory :stable}
+  SessionExtensionOptions {requireRepositoryTrust :stable}
+  SessionInstructionOptions {includeAdditionalDirectories :stable}
+  SessionToolOptions {programmaticToolCalling :stable}
+  ProgrammaticToolCallingConfig {enabled :stable}
+  CommandContext {shell :internal}
+  McpAuthRequest {configuredScope :stable}
+  PermissionHandlerInvocation {hostAutoApprovalAllowed :stable canAcceptAssistedApproval :stable
+                               requiresHumanApproval :stable commandSummary :experimental}
+  ManagedSettings {sandbox :experimental}
+  NamedProviderConfig {allowRequestRewrites :experimental}
+  SessionInferenceOptions {serviceTier :experimental}
+  SessionInteractionOptions {fusionFeedback :experimental}
+  SessionPermissionOptions {parkOnAutopilotBlock :experimental}
+  SessionStateOptions {maxImagesRetained :experimental}
+  Tool {targetBinding :experimental}}
+ :promoted {:stable #{SessionToolOptions/imageGeneration ImageGenerationConfig PermissionHandlerInvocation/programToolCallId
+                       ToolExecutionStartData/programToolCallId ToolExecutionCompleteData/programToolCallId}}
+ :widened {ManagedSettingsPermissions/disableBypassPermissionsMode :stable}
+ :added-rpc-fields
+ {Model {customModel :experimental issues :stable supportedServiceTiers :experimental utility :generated-only}
+  ModelSwitchConfirmation {historyConversionModelDisplayName :stable}
+  CurrentModel {serviceTier :experimental}
+  PendingPermissionRequest {approvalPolicy :stable commandSummary :experimental}}
+ :added-event-variants
+ {:experimental #{AssistantServiceTierWaitEvent FusionFeedbackCompletedEvent FusionFeedbackDetailSubmittedEvent
+                  FusionFeedbackRequestedEvent NextActionPredictionChangedEvent ServiceTierChangedEvent
+                  SessionEscalatedEvent SessionEscalationResetEvent}}
+ :added-event-aliases {:stable #{HostInstructionRole}
+                       :experimental #{FusionFeedbackReason FusionFeedbackResponse NextActionSuggestionKind ServiceTier}}
+ :added-event-types
+ {AssistantServiceTierWaitData :experimental AssistantServiceTierWaitEvent :experimental
+  EscalationAvailability :experimental EscalationTarget :experimental EscalationTargetStep :experimental
+  FusionFeedbackCompletedData :experimental FusionFeedbackCompletedEvent :experimental
+  FusionFeedbackDetailSubmittedData :experimental FusionFeedbackDetailSubmittedEvent :experimental
+  FusionFeedbackRequestedData :experimental FusionFeedbackRequestedEvent :experimental
+  HostInstructionData :stable NextActionPredictionChangedEvent :experimental NextActionPredictionSnapshot :experimental
+  NextActionSuggestion :experimental NextActionSuggestionAnswerField :experimental NextActionSuggestionAnswers :experimental
+  NextActionSuggestionContinues :experimental PermissionApprovalPolicy :stable PolicyHelperDiagnostic :experimental
+  ServiceTierChangedData :experimental ServiceTierChangedEvent :experimental ServiceTierOptions :experimental
+  SessionEscalatedData :experimental SessionEscalatedEvent :experimental SessionEscalationResetData :experimental
+  SessionEscalationResetEvent :experimental SkillsTruncation :stable ToolExecutionCompleteSandboxEnforcement :experimental}
+ :added-event-fields
+ {AssistantUsageData {routedAutoTier :internal}
+  AttachmentExtensionContext {sensitivityLabel :experimental}
+  AutoModeResolvedData {escalation :experimental}
+  CompactionCompleteAttemptMetrics {admissionInputTokens :internal admissionLimitTokens :internal
+                                    admissionOutputReserveTokens :internal contextLimitOmittedToolOutputs :internal
+                                    contextLimitShrinkCount :internal summarizerSetupStage :internal}
+  ErrorData {retryAfterSeconds :stable}
+  FusionResolvedData {escalation :experimental routerArm :experimental}
+  HumanResponseRecordedData {predicted :experimental}
+  InfoData {reasoningReplayRemovals :internal}
+  ManagedSettingsResolvedData {policyHelperDiagnostics :experimental}
+  McpOauthRequiredData {configuredScope :stable}
+  ModelCallFailureData {responseIdsFromGitHub :internal runtimeRequestId :internal transportConnectStage :stable
+                        transportErrorKind :stable transportErrorOrigin :stable transportErrorPhase :stable
+                        transportFailureClass :stable transportFailureOperation :stable transportNetworkErrorCode :stable
+                        transportProtocolReason :stable websocketAttemptDisposition :stable websocketConnectionReused :stable
+                        websocketSawResponseCreated :stable websocketStreamedToConsumer :stable}
+  ModelChangeData {serviceTier :experimental}
+  PermissionPromptRequestExtensionLaunch {rememberedConsent :experimental}
+  PermissionPromptRequestPath {fullCommandText :stable intention :stable}
+  PermissionRecoveryRunState {recentOutcomes :experimental}
+  PermissionRequestedData {approvalPolicy :stable commandSummary :experimental}
+  PermissionSandboxPathGrant {rerunMayRepeatSideEffects :experimental}
+  PolicyHelperCapabilities {diagnostics :experimental}
+  ResumeData {serviceTier :experimental}
+  SandboxStateChangedData {choiceRevision :stable}
+  SkillsLoadedData {truncation :stable}
+  SkillsLoadedSkill {truncated :stable}
+  StartData {serviceTier :experimental}
+  ToolExecutionCompleteData {sandboxEnforcement :experimental}
+  ToolExecutionCompleteResult {sensitivityLabel :experimental}
+  UserMessageData {actorLogin :stable hostInstructionsAfter :stable hostInstructionsBefore :stable}}
+ :contracts
+ {:opens
+  {:builders [create-params resume-params] :excluded [open-options-patch set-tools-params]
+   :fields {[:tools :image-generation] ["tools.imageGeneration" {:enabled? "enabled" :watermark? "watermark" :save-to-disk? "saveToDisk"}]
+            [:tools :programmatic-tool-calling] ["tools.programmaticToolCalling" {:enabled? "enabled"}]
+            [:extensions :require-repository-trust?] "extensions.requireRepositoryTrust"
+            [:instructions :include-additional-directories?] "instructions.includeAdditionalDirectories"
+            [:policy :managed-settings :permissions :disable-bypass-permissions-mode] "policy.managedSettings.permissions.disableBypassPermissionsMode"
+            [:filesystem :trust-working-directory] "filesystem.trustWorkingDirectory"}
+   :proof [session-options-test/optional-tool-discovery-and-policy-settings-are-open-only
+           session-options-test/stable-agent-mcp-policy-and-provider-routing
+           session-options-test/create-and-resume-have-distinct-contracts]
+   :semantics "Omit absent members, keep false and empty tool options, reject null. Bypass restriction also accepts legacy strings. Directory trust requires an explicit absolute local path; session on either open, user on create only. No trust or additional instruction discovery with Session FS. Re-supply opt-ins on cold resume."}
+  :permissions
+  {:node [SessionPermissionOptions/onRequest PermissionHandlerInvocation resolvePermissionApprovalPolicy acceptAssistedApproval]
+   :wire ["permissions.request" "permission.requested" "session.permissions.handlePendingPermissionRequest"]
+   :local [copilot.sdk/accept-assisted-approval copilot.sdk/respond!! :host-auto-approval-allowed?
+           :can-accept-assisted-approval? :requires-human-approval? :program-tool-call-id]
+   :proof [session-options-test/absent-null-false-and-empty-are-not-interchangeable
+           native-cloud-test/permission-invocations-distinguish-host-assisted-and-human-approval
+           native-cloud-test/manual-permission-answer-waits-for-the-resumed-handler-to-abstain
+           native-cloud-test/a-permission-handler-cannot-wait-for-its-own-manual-handoff
+           native-cloud-test/a-future-started-by-a-permission-handler-can-wait-for-abstention
+           native-offline-test/native-offline-handlerless-resume-permission native-offline-test/native-offline-continue-pending-permission]
+   :examples [permission-policy manual-tool-resume permission-bash mcp-local-server mcp-local-server-with-custom-tools]
+   :semantics "Advertise only an actual handler on create and resume. No handler means no new pending prompts without another responder. Explicit no-result abstains. Only an absent approvalPolicy permits the legacy raw and prompt managed/bypass check; null grants neither flag. Accepting an allowed recommendation is approve-once with assisted_approval/sdk/auto_approved, without responseCapability."}
+  :model-switch
+  {:node [CopilotSession/switchModel CopilotSession/setModel ModelSwitchConfirmationRequiredError]
+   :wire ["session.model.switchTo" "modelId" "compactionDecision"]
+   :local [copilot.sdk/switch-model! copilot.sdk/set-model! :compaction-decision :model-switch-confirmation-required]
+   :proof [native-cloud-test/model-switch-confirmation-is-not-a-successful-set
+           native-cloud-test/model-switches-wait-for-the-runtime-or-session-retirement
+           native-offline-test/native-model-switch-waits-for-compaction-consent
+           session-options-test/model-switch-shares-tuning-but-not-the-open-options-contract
+           native-rc-coverage-test/public-lifecycle-and-model-switch]
+   :examples [model-switch]
+   :semantics "The handwritten operation and typed error expose the switch result, not other generated picker controls. Only switch-model! accepts compact or cancel. Omission sends neither; never silently consent or retry. set-model! reports confirmation_required with the result and otherwise returns nil. A deferred switch has not taken effect."}
+  :passive-data
+  {:node [McpAuthRequest/configuredScope CopilotClient/listModels SessionEvent]
+   :proof [native-cloud-test/oauth-refresh-preserves-configured-scope-without-a-static-client discovery-test/rpc-models-cache
+           codegen-test/optional-event-fields-are-typed-when-present
+           protocol-test/escalation-scores-keep-distinct-model-keys-in-live-and-historical-events]
+   :semantics "The existing OAuth callback receives the event data. The chat-model cache accepts additional metadata but not the decision-model list. Optional actorLogin can be null. Host instructions and skill truncation are observations, not a sendMessages API. Live and historical events preserve score dictionary keys."}}
+ :scope
+ {:stable "The package entrypoints, in-process constructor, client startup, turn submission/completion, cleanup, tool filters and extension notifications retain their contracts. Model, permission and open-option deltas are above. The public result and error use generated model-switch shapes; they do not authorize the full generated RPC."
+  :experimental "Fusion feedback's boolean is unmarked, but the request events and only response API are experimental. ManagedSettings.sandbox references experimental SessionManagedSandbox. NamedProviderConfig is experimental; no new request rewrites setting or rotating credentials. No tier controls, decision models, tool targets, image retention, autopilot parking, canvas/workflow, request interception or AHP additions. Keep the previously approved setTools and memory writer opt-ins."
+  :internal "CopilotClient.onAuthChanged, host handoff defaults, private agent parsing, process execution, model metadata and workflow cancellation/usage are not public operations."
+  :generated-only "Account, connector, index, model catalog, utility listing, history assets, suspend, debug, policy, next-action and sandbox RPCs do not create facade methods. runtime-contracts.schema.json is an additional archive member. FusionFollowUpStartedEvent and FusionRouteContextPreparedEvent are wire-only. Protocol 4 is unchanged."
+  :language-specific "Node buffer copies, BigInt serialization, lifecycle type formatting, and package asset filtering require no Clojure equivalent. Darwin arm64 runtime 1.0.129 resolves the seven required C functions, not the optional owned-host admission export."
+  :transport-exclusion "CLI subprocess diagnostics, stdio shutdown, TCP refusal and parent extension joins do not apply to an owned in-process client. Join strips the new owner-only options."
+  :tests "Neither public tag includes nodejs/test. Corroboration: python/test_image_generation.py, python/test_managed_permissions.py, python/test_client.py, python/e2e/test_session_e2e.py and rust/tests/e2e_cases/mcp_oauth.rs. The public comparison has snapshot commits, not merged development PRs. Offline tests do not certify hosted services or live authentication."}}

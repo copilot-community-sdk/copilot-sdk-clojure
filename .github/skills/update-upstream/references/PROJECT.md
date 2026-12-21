@@ -16,6 +16,7 @@ pin.
 | `nodejs/src/extension.ts` | Classify extension exports and exclude parent-process joins from native scope |
 | `nodejs/src/toolSet.ts` | Public tool-filter helpers |
 | `nodejs/src/workflow.ts` | Experimental orchestration contracts and the shared `JsonValue` export |
+| `nodejs/src/decisions.ts`, `nodejs/src/canvas.ts`, `nodejs/src/copilotRequestHandler.ts` | Experimental decision models, canvas callbacks and model request interception |
 | `nodejs/src/host.ts`, `nodejs/src/installationConfirmation.ts` | Experimental runtime-host and installation-review exports; classify before exposing |
 | `nodejs/test/`, when included in the snapshot | Stable unit and end-to-end behavior, especially omission and lifecycle semantics |
 | `nodejs/src/generated/` | Wire signatures and event schemas; informative, not independently a stable parity requirement |
@@ -70,6 +71,9 @@ package-root re-export alone does not promote that subsystem to stable.
 Conversely, when a stable callback explicitly returns a generated union,
 compare the fields on each reachable variant at both pins, even if the
 public type alias itself did not change.
+Compare stability annotations and existing return-value handling as well as
+names. An option can become stable without changing its wire shape, and an
+unchanged setter can start reporting a new failure from the same RPC.
 In 2.0.1 the startup permission-mode, sandbox, and diagnostics fields are
 examples: their presence on typed create/resume options does not authorize
 exposure of their experimental backing types. Keep them separate from passive
@@ -172,6 +176,12 @@ Check native exports against the released classifier, not only the SDK source:
 an optional upstream C binding need not be present in every release artifact.
 Keep internal callback-registration DTOs private even when a stable handwritten
 method uses them.
+
+For 2.0.16, `test/resources/native_2_0_16_delta.edn` records promotions,
+model-switch confirmation, permission policy and handler registration.
+Check both typed option builders and the values actually sent on create
+and resume. `schemas/runtime-contracts.schema.json` supplements the API
+and event schemas as wire evidence, not as a public surface.
 
 ## Deterministic Outputs
 

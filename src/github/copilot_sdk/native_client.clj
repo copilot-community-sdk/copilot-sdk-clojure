@@ -302,11 +302,6 @@
         (recur))
       (finish-input! client))))
 
-(defn- absolute-path? [path]
-  (and (string? path)
-       (try (.isAbsolute (.toPath (java.io.File. ^String path)))
-            (catch java.nio.file.InvalidPathException _ false))))
-
 (defn- oauth-app-value? [s]
   ;; Node validates with ECMAScript trim(), but sends the original string.
   (and (string? s) (not (re-matches #"[\s\p{Z}\uFEFF]*" s))))
@@ -340,7 +335,7 @@
         (throw (ex-info "Invalid client plugin options" {:path [:plugins]})))
       (when (contains? plugins :builtin-directories)
         (let [paths (:builtin-directories plugins)]
-          (when-not (and (vector? paths) (every? absolute-path? paths))
+          (when-not (and (vector? paths) (every? util/absolute-host-path? paths))
             (throw (ex-info "Expected a vector of absolute host paths" {:path [:plugins :builtin-directories]}))))))
     {:host (cond-> (dissoc opts :models :client-info :run-on-ui-thread :plugins :resolve-session-fs-provider)
              (seq oauth) (update :github dissoc :client-id :client-secret)
@@ -1325,13 +1320,15 @@
                                    10000 {}))
                (constantly nil))))
 
-(def ^:private outbound-form-limit 64)
+(def ^:private unanswered-limit 64)
 
-(defn- check-form-capacity! [^Client c]
+(defn- check-outbound-capacity! [^Client c method]
   (let [pending (get-in @(:state-atom (.-connection c)) [:connection :pending-requests])]
-    (when (>= (bounded-count outbound-form-limit (filter #(= "session.ui.elicitation" (:method %)) (vals pending)))
-              outbound-form-limit)
-      (throw (ex-info "Too many unanswered forms on this client" {:type :elicitation-capacity :limit outbound-form-limit})))))
+    (when (>= (bounded-count unanswered-limit (filter #(= method (:method %)) (vals pending))) unanswered-limit)
+      (let [[type message] (case method
+                             "session.ui.elicitation" [:elicitation-capacity "Too many unanswered forms on this client"]
+                             "session.model.switchTo" [:model-switch-capacity "Too many pending model switches on this client"])]
+        (throw (ex-info message {:type type :limit unanswered-limit}))))))
 
 (defn elicit! [^Session s {:keys [message requested-schema] :as form}]
   (let [method "session.ui.elicitation"
@@ -1351,7 +1348,7 @@
                   (session-request s method {"sessionId" (.-id s) "message" message
                                              "requestedSchema" (util/opaque-json->wire requested-schema)}
                                    nil {:request-owner (:token (.-registration s))
-                                        :check-admission! (fn [] (check-host!) (check-form-capacity! (.-client s)))}))
+                                        :check-admission! (fn [] (check-host!) (check-outbound-capacity! (.-client s) method))}))
                (fn [result]
                  (when-not (and (#{"accept" "cancel" "decline"} (:action result))
                                 (or (not (contains? result :_meta)) (spec/valid? ::specs/json-object (:_meta result))))
@@ -1599,10 +1596,29 @@
     (when (.isInterrupted (Thread/currentThread))
       (throw (InterruptedException. "Interrupted while deleting the session")))))
 
-(defn set-model! [^Session s model tuning]
+(defn- model-switch-result [reply]
+  (let [result (when (map? reply)
+                 (cond-> (dissoc reply :deferred)
+                   (string? (:status reply)) (update :status #(keyword (str/replace % "_" "-")))
+                   (contains? reply :deferred) (assoc :deferred? (:deferred reply))))]
+    (when-not (spec/valid? ::specs/model-switch-result result)
+      (throw (ex-info "Invalid model switch result" {:type :invalid-model-switch-result :method "session.model.switchTo"})))
+    result))
+
+(defn change-model! [^Session s action model tuning]
   (let [method "session.model.switchTo"]
-    (operation method #(session-request s method (options/model-switch-params (.-id s) model tuning)
-                                        60000 {}) (constantly nil))))
+    (operation method
+               ;; Compaction can make a model call. A local RPC timeout cannot undo the switch.
+               #(session-request s method (options/model-switch-params action (.-id s) model tuning)
+                                 nil {:request-owner (:token (.-registration s))
+                                      :check-admission! (fn [] (check-outbound-capacity! (.-client s) method))})
+               (fn [reply]
+                 (let [result (model-switch-result reply)]
+                   (case action
+                     :switch result
+                     :set (when (= :confirmation-required (:status result))
+                            (throw (ex-info "Model switch requires a compaction decision"
+                                            {:type :model-switch-confirmation-required :result result})))))))))
 
 (defn- ordered-tool-request [^Session s method params opts]
   (let [c (.-client s)]

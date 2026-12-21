@@ -31,7 +31,8 @@
   exact ID instead.
   Supply live callbacks and provider configuration again; saved model identity
   is not a credential registry.
-  New permission requests can be answered with respond!! without a handler.
+  To answer new permission requests with respond!!, register a
+  [:permissions :on-request] handler that returns {:kind :no-result}.
   To continue pending work, pass :continue-pending-work? true and retain the
   original request ID; the runtime does not re-emit pending permissions."
   [client session-id options]
@@ -113,8 +114,11 @@
 
 (defn respond!!
   "Settle a pending :tool or :permission request. Pass :request-id and
-  :result (or :error for a failed tool). After submission, wait for the
-  bounded outcome even if interrupted, and preserve the interrupt status."
+  :result (or :error for a failed tool). An early permission answer waits
+  up to ten seconds for the handler to abstain. Respond from an independent
+  application thread; the handler must not wait for it. After submission,
+  wait for the bounded outcome even if interrupted, and preserve the
+  interrupt status."
   [session kind answer]
   (client/respond!! session kind answer))
 
@@ -138,6 +142,14 @@
            (not (false? (:managed-approval-required request))))
     {:kind :no-result}
     {:kind :approve-once}))
+
+(defn accept-assisted-approval
+  "Return this decision from a permission handler only when the invocation
+  has :can-accept-assisted-approval? true. Approve once and attribute the
+  decision to Assisted Permissions, not to a human or application policy."
+  []
+  {:kind :attributed :result {:kind :approve-once}
+   :decision-context {:source :assisted-approval :surface :sdk :outcome :auto-approved}})
 
 (defn status
   "Return the loaded runtime's version and negotiated SDK protocol version."
@@ -229,10 +241,23 @@
   (client/abort! session))
 
 (defn set-model!
-  "Ask the runtime to switch the active model. Optional tuning applies only
-  to this selection; it does not replace provider connections."
-  ([session model] (client/set-model! session model {}))
-  ([session model tuning] (client/set-model! session model tuning)))
+  "Request a model change. The result channel delivers {:ok nil} on success.
+  If the runtime needs a compaction decision, await!! throws ExceptionInfo
+  with :type :model-switch-confirmation-required and the switch :result.
+  Use switch-model! to answer it. Both operations wait for the runtime
+  reply or session close, without a local timeout."
+  ([session model] (set-model! session model {}))
+  ([session model tuning] (client/change-model! session :set model tuning)))
+
+(defn switch-model!
+  "Change the model and return the runtime's outcome on a result channel.
+  Inspect :status (:applied, :unchanged, :confirmation-required or :cancelled)
+  and :deferred?. If confirmation is required, inspect :confirmation and
+  repeat the request with :compaction-decision :compact or :cancel in tuning.
+  A deferred change has not yet taken effect. There is no local timeout.
+  A client can have 64 unanswered model switches, including set-model!."
+  ([session model] (switch-model! session model {}))
+  ([session model tuning] (client/change-model! session :switch model tuning)))
 
 (defn set-tools!
   "Experimental. Replace the tools this client supplies to an open session.

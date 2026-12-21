@@ -86,6 +86,14 @@
       (is (= (:data live) {:responses-text-format expected}))
       (is (= historical live)))))
 
+(deftest escalation-scores-keep-distinct-model-keys-in-live-and-historical-events
+  (let [scores {:Model_ID 0.1 :model-id 0.9}
+        event {:type "session.escalated" :data {:fromModel "a" :target {:modelId "b"} :hydraScores scores}}
+        live (#'protocol/normalize-incoming {:method "session.event" :params {:event event}})
+        history (#'protocol/normalize-incoming {:id 1 :result {:events [event]}})]
+    (is (= (get-in live [:params :event :data]) (get-in history [:result :events 0 :data])
+           {:from-model "a" :target {:model-id "b"} :hydra-scores scores}))))
+
 (deftest test-read-loop-stops-on-eof
   (testing "EOF stops read loop and fails pending requests"
     (let [state-atom (atom {:connection (protocol/initial-connection-state)})

@@ -18,12 +18,19 @@
 (defn invoke [conn token kind f]
   (invoke-with [] conn token kind f))
 
-(defn current-observer [conn]
-  ;; A bound continuation shares its caller's worker dependency only until the callback returns.
+(defn- active-scope [conn expected-kind scopes]
   (some (fn [scope]
           (let [{:keys [connection-id kind]} @scope]
-            (when (and (= :observer kind) (identical? connection-id (:connection-id conn))) scope)))
-        *callbacks*))
+            (when (and (= expected-kind kind) (identical? connection-id (:connection-id conn))) scope)))
+        scopes))
+
+(defn current-observer [conn]
+  ;; A bound continuation shares its caller's worker dependency only until the callback returns.
+  (active-scope conn :observer *callbacks*))
+
+(defn decision-worker? [conn]
+  ;; A separate application future inherits bindings, but does not occupy a decision worker.
+  (boolean (active-scope conn :decision (owned-scopes))))
 
 (defn discovery-task [conn f]
   ;; The SDK dispatches on behalf of its caller. Capture ownership before

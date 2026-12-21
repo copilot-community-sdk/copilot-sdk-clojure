@@ -17,12 +17,14 @@
   (when-not (and (= work-dir working-directory) (= "bash" tool-name) (#{hello goodbye} (:command tool-args)))
     {:permission-decision :deny :permission-decision-reason "Only the demo commands can run."}))
 
-(defn- approve-hello [{:keys [kind full-command-text request-sandbox-bypass managed-approval-required]} _]
+(defn- approve-hello [{:keys [kind full-command-text request-sandbox-bypass managed-approval-required]}
+                      {:keys [host-auto-approval-allowed?]}]
   ;; Never approve a request to leave the sandbox, or one that policy reserves for a person.
-  (if (and (= kind "shell") (= hello full-command-text)
+  (if (and host-auto-approval-allowed? (= kind "shell") (= hello full-command-text)
            (not request-sandbox-bypass) (not managed-approval-required))
     (do (println "Permission: approved" full-command-text)
-        {:kind :approve-once})
+        {:kind :attributed :result {:kind :approve-once}
+         :decision-context {:source :host-policy :surface :sdk :outcome :auto-approved}})
     (do (println "Permission: rejected" full-command-text)
         {:kind :reject :feedback "Only the demo greeting is allowed."})))
 

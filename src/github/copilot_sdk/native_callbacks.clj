@@ -12,8 +12,9 @@
   Ambiguous delivery or a negative acknowledgement never triggers a retry.
   :permissions/:on-request takes [request invocation]. Return a permission
   decision, optionally {:kind :attributed :result decision :decision-context label}.
-  Missing handlers and :no-result leave requests pending. Invalid decisions
-  yield :user-not-available. No decision is labeled automatically.
+  Return :no-result to leave a request pending. With no registered handler
+  the runtime denies requests that need approval. Invalid decisions yield
+  :user-not-available. No decision is labeled automatically.
   :interaction/:commands handlers receive one context; their result is ignored.
   :interaction/:on-elicitation-request takes one context; return {:action
   :accept/:decline/:cancel} with optional :content, :_meta and :decision-context.
@@ -102,16 +103,18 @@
 (defn- admission-timeout [id]
   (ex-info "Timed out waiting for session decisions" {:type :decision-admission-timeout :session-id id}))
 
-(defn- try-after-decisions! [conn {:keys [decision-fence]} admit!]
+(defn- try-after-decisions! [conn {:keys [decision-fence]} try-admit!]
   ;; A receipt closes as soon as the router reconciles that decision. Ordinary
   ;; observations cannot delay admission, even when their own delivery is slow.
   (locking (:notification-queue conn)
     (let [fence @decision-fence]
-      (if (or (nil? fence) (ap/closed? fence)) [(admit!)] [nil fence]))))
+      (if (or (nil? fence) (ap/closed? fence)) (try-admit!) [nil fence]))))
 
-(defn- after-decisions!! [conn {:keys [closed failure id] :as reg} admit!]
+(defn- after-decisions!! [conn {:keys [closed failure id] :as reg} try-admit!]
+  ;; [value] finishes admission. [nil fence] waits outside both locks, then
+  ;; rechecks ownership and every intervening completion under the same deadline.
   (loop [deadline nil]
-    (let [[value fence] (try-after-decisions! conn reg admit!)]
+    (let [[value fence] (try-after-decisions! conn reg try-admit!)]
       (if-not fence value
               (let [deadline (or deadline (a/timeout 10000))
                     [_ port] (a/alts!! [closed deadline fence] :priority true)]
@@ -217,7 +220,7 @@
     (fail-registration! reg cause #(and (nil? (decision-refusal owner reg)) (eligible?)))))
 
 (defn- after-active-decisions!! [owner reg eligible? admit!]
-  (try (after-decisions!! (:conn owner) reg admit!)
+  (try (after-decisions!! (:conn owner) reg #(vector (admit!)))
        (catch clojure.lang.ExceptionInfo e
          (when (= :decision-admission-timeout (:type (ex-data e)))
            (fail-active-decision! owner reg eligible? e))
@@ -622,6 +625,19 @@
           (swap! (:claims reg) assoc key [:automatic agent])
           true)))))
 
+(defn- approval-flags [{:keys [approval-policy permission-request prompt-request] :as data}]
+  ;; Only omission enables the legacy check. A reported flag must be literal true.
+  (let [host? (if (contains? data :approval-policy)
+                (true? (:host-auto-approval-allowed approval-policy))
+                (not (or (:managed-approval-required permission-request)
+                         (:managed-approval-required prompt-request)
+                         (:request-sandbox-bypass permission-request)
+                         (:request-sandbox-bypass prompt-request))))
+        assisted? (true? (:can-accept-assisted-approval approval-policy))]
+    {:host-auto-approval-allowed? host?
+     :can-accept-assisted-approval? assisted?
+     :requires-human-approval? (not (or host? assisted?))}))
+
 (defn- invoke-request! [{:keys [lost client-open?] :as owner} {:keys [token] :as reg} kind event handler cancel]
   (let [{:keys [data agent-id]} event
         {:keys [request-id permission-request arguments tool-name]} data
@@ -647,7 +663,7 @@
                      (when-not (cancelled?)
                        {:result (tool-result (await-value (handler arguments ctx) cancel))}))
                    :permission
-                   (let [ctx (merge ctx {:managed-settings-enabled? (:managed? reg)}
+                   (let [ctx (merge ctx {:managed-settings-enabled? (:managed? reg)} (approval-flags data)
                                     (select-keys data [:request-id :prompt-request :assisted-approval-assessment :program-tool-call-id]))]
                      (results/permission-response (await-value (handler permission-request ctx) cancel)))
                    :elicitation
@@ -798,7 +814,7 @@
                                                                (when-not failure
                                                                  (claim! reg key [:automatic agent])
                                                                  (vreset! offered? true))
-                                                               failure)))]
+                                                               [failure])))]
                                 (vreset! next-receipt pending)
                                 failure)))]
                     ;; An intervening decision left this attempt unregistered.
@@ -897,6 +913,25 @@
                  result))
               (throw (ex-info "Cannot resolve a pending request with :no-result" {})))))))
 
+(defn- admit-manual!! [{:keys [conn sessions] :as owner} {:keys [claims jobs root-aborted?] :as reg}
+                       [kind :as key] offer!]
+  (after-decisions!!
+   conn reg
+   #(locking sessions
+      (require-decision! owner reg)
+      (let [[status agent] (get @claims key)
+            job (get @jobs key)]
+        (cond
+          (or (= :manual status) (and (nil? status) (not @root-aborted?)))
+          (do (claim! reg key [:responding agent]) [(offer!)])
+
+          ;; The event can reach the application before its handler abstains.
+          ;; Job exit or cancellation wakes the caller; never wait on our own pool.
+          (and (= kind :permission) (#{:queued :automatic} status) job (not (scope/decision-worker? conn)))
+          [nil (:cancel job)]
+
+          :else (throw (ex-info "Callback request is not pending" {:type :not-pending})))))))
+
 (defn respond!
   "Return a native result channel for a pending :tool or :permission decision
   by ID. Restored pending requests need not have been re-emitted.
@@ -910,17 +945,7 @@
           claims (:claims reg)
           body (manual-body kind opts)
           ch (rpc/send-request conn method (assoc body :request-id (:request-id opts) :session-id id)
-                               {:with-admission
-                                (fn [offer!]
-                                  (after-decisions!!
-                                   conn registration
-                                   #(locking sessions
-                                      (require-decision! owner registration)
-                                      (let [[status agent] (get @claims key)]
-                                        (when-not (or (= :manual status) (and (nil? status) (not @(:root-aborted? reg))))
-                                          (throw (ex-info "Callback request is not pending" {:type :not-pending})))
-                                        (claim! reg key [:responding agent])
-                                        (offer!)))))
+                               {:with-admission #(admit-manual!! owner reg key %)
                                 :callback-registry sessions :check-admission! #(require-decision! owner registration)})]
       (a/go
         (let [outcome (try
