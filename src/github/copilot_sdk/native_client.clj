@@ -1291,7 +1291,7 @@
 (defn- submit-turn [^Session s message admission]
   (let [request (submit s "session.sendAndWait" (options/send-params (.-id s) message) nil
                         (assoc admission :request-owner (:token (.-registration s))) true)]
-    (if-let [observer (scope/current (.-connection (.-client s)) :observer)]
+    (if-let [observer (scope/current-observer (.-connection (.-client s)))]
       (assoc request :observer-scope observer)
       request)))
 
@@ -1320,13 +1320,15 @@
                                    10000 {}))
                (constantly nil))))
 
-(def ^:private outbound-form-limit 64)
+(def ^:private unanswered-limit 64)
 
-(defn- check-form-capacity! [^Client c]
+(defn- check-outbound-capacity! [^Client c method]
   (let [pending (get-in @(:state-atom (.-connection c)) [:connection :pending-requests])]
-    (when (>= (bounded-count outbound-form-limit (filter #(= "session.ui.elicitation" (:method %)) (vals pending)))
-              outbound-form-limit)
-      (throw (ex-info "Too many unanswered forms on this client" {:type :elicitation-capacity :limit outbound-form-limit})))))
+    (when (>= (bounded-count unanswered-limit (filter #(= method (:method %)) (vals pending))) unanswered-limit)
+      (let [[type message] (case method
+                             "session.ui.elicitation" [:elicitation-capacity "Too many unanswered forms on this client"]
+                             "session.model.switchTo" [:model-switch-capacity "Too many pending model switches on this client"])]
+        (throw (ex-info message {:type type :limit unanswered-limit}))))))
 
 (defn elicit! [^Session s {:keys [message requested-schema] :as form}]
   (let [method "session.ui.elicitation"
@@ -1346,7 +1348,7 @@
                   (session-request s method {"sessionId" (.-id s) "message" message
                                              "requestedSchema" (util/opaque-json->wire requested-schema)}
                                    nil {:request-owner (:token (.-registration s))
-                                        :check-admission! (fn [] (check-host!) (check-form-capacity! (.-client s)))}))
+                                        :check-admission! (fn [] (check-host!) (check-outbound-capacity! (.-client s) method))}))
                (fn [result]
                  (when-not (and (#{"accept" "cancel" "decline"} (:action result))
                                 (or (not (contains? result :_meta)) (spec/valid? ::specs/json-object (:_meta result))))
@@ -1606,7 +1608,10 @@
 (defn change-model! [^Session s action model tuning]
   (let [method "session.model.switchTo"]
     (operation method
-               #(session-request s method (options/model-switch-params action (.-id s) model tuning) 60000 {})
+               ;; Compaction can make a model call. A local RPC timeout cannot undo the switch.
+               #(session-request s method (options/model-switch-params action (.-id s) model tuning)
+                                 nil {:request-owner (:token (.-registration s))
+                                      :check-admission! (fn [] (check-outbound-capacity! (.-client s) method))})
                (fn [reply]
                  (let [result (model-switch-result reply)]
                    (case action

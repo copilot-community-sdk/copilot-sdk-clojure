@@ -115,9 +115,10 @@
 (defn respond!!
   "Settle a pending :tool or :permission request. Pass :request-id and
   :result (or :error for a failed tool). An early permission answer waits
-  up to ten seconds for the handler to abstain. Respond from an application
-  thread, not from the handler. After submission, wait for the bounded
-  outcome even if interrupted, and preserve the interrupt status."
+  up to ten seconds for the handler to abstain. Respond from an independent
+  application thread; the handler must not wait for it. After submission,
+  wait for the bounded outcome even if interrupted, and preserve the
+  interrupt status."
   [session kind answer]
   (client/respond!! session kind answer))
 
@@ -243,7 +244,8 @@
   "Request a model change. The result channel delivers {:ok nil} on success.
   If the runtime needs a compaction decision, await!! throws ExceptionInfo
   with :type :model-switch-confirmation-required and the switch :result.
-  Use switch-model! to answer it."
+  Use switch-model! to answer it. Both operations wait for the runtime
+  reply or session close, without a local timeout."
   ([session model] (set-model! session model {}))
   ([session model tuning] (client/change-model! session :set model tuning)))
 
@@ -252,7 +254,8 @@
   Inspect :status (:applied, :unchanged, :confirmation-required or :cancelled)
   and :deferred?. If confirmation is required, inspect :confirmation and
   repeat the request with :compaction-decision :compact or :cancel in tuning.
-  A deferred change has not yet taken effect."
+  A deferred change has not yet taken effect. There is no local timeout.
+  A client can have 64 unanswered model switches, including set-model!."
   ([session model] (switch-model! session model {}))
   ([session model tuning] (client/change-model! session :switch model tuning)))
 

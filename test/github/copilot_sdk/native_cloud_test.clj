@@ -1312,6 +1312,36 @@
           (is (= (get-in reply [:params :result]) {:kind "reject"}))
           (reply! reply {:success true}))))))
 
+(deftest a-future-started-by-a-permission-handler-can-wait-for-abstention
+  (with-runtime {}
+    (fn [c send! next! reply!]
+      (let [session (promise) responding (promise) admission (promise)
+            alts!! a/alts!!
+            handler (fn [_ {:keys [request-id]}]
+                      (deliver responding
+                               (future
+                                 (with-redefs [a/alts!! (fn [ports & args]
+                                                          (when (identical? (first ports) (:closed (.-registration @session)))
+                                                            (deliver admission :waiting))
+                                                          (apply alts!! ports args))]
+                                   (try (sdk/respond!! @session :permission {:request-id request-id :result {:kind :reject}})
+                                        (catch clojure.lang.ExceptionInfo e (deliver admission (:type (ex-data e))))))))
+                      ;; Keep the handler active until its future enters admission.
+                      (bounded admission)
+                      {:kind :no-result})
+            opening (try-open c {:session-id "s" :permissions {:on-request handler}})]
+        (reply! (next!) {:sessionId "s"})
+        (deliver session (bounded opening))
+        (send! {:method "session.event" :params {:sessionId "s" :event {:type "permission.requested"
+                                                                       :data {:requestId "p" :permissionRequest {:kind "read"}}}}})
+        (let [state (bounded admission)]
+          (is (= state :waiting))
+          (when (= state :waiting)
+            (let [request (next!)]
+              (is (= (:params request) {:sessionId "s" :requestId "p" :result {:kind "reject"}}))
+              (reply! request {:success true})
+              (is (= (bounded (bounded responding)) {:success true})))))))))
+
 (deftest live-tool-replacements-take-effect-in-frame-order
   (with-runtime {}
     (fn [c send! next! reply!]
@@ -2884,6 +2914,35 @@
         (send! {:id "reader-fence-2" :method "unknown" :params {}})
         (is (= (:id (next!)) "reader-fence-2"))
         (is (nil? (bounded (future (a/<!! later)))))))))
+
+(deftest model-switches-wait-for-the-runtime-or-session-retirement
+  (with-runtime {}
+    (fn [c _ next! reply!]
+      (let [opening (try-open c {:session-id "s"})
+            _ (reply! (next!) {:sessionId "s"})
+            s (bounded opening)
+            timer a/timeout
+            expire (a/chan)
+            change (with-redefs [a/timeout (fn [^long ms] (if (= 60000 ms) expire (timer ms)))]
+                     (sdk/switch-model! s "small" {:compaction-decision :compact}))
+            request (next!)]
+        (a/close! expire)
+        (let [ping (sdk/ping c)]
+          (reply! (next!) {:message "still open"})
+          (is (= (sdk/await!! ping) {:message "still open"})))
+        (reply! request {:status "applied" :modelId "small"})
+        (is (= (bounded (future (a/<!! change))) {:ok {:status :applied :model-id "small"}}))
+        (let [pending (mapv (fn [_] (let [op (sdk/set-model! s "large")] (next!) op)) (range 64))
+              overflow (sdk/switch-model! s "excess")
+              close (future (sdk/close!! s))
+              detach (next!)]
+          (is (= (:method detach) "session.detach"))
+          (when (= (:method detach) "session.detach")
+            (reply! detach {:success true})
+            (bounded close)
+            (is (= (-> (bounded (future (a/<!! overflow))) :error ex-data) {:type :model-switch-capacity :limit 64}))
+            (is (= (bounded (future (mapv #(-> (a/<!! %) :error ex-data :type) pending)))
+                   (vec (repeat 64 :session-closed))))))))))
 
 (deftest model-switch-confirmation-is-not-a-successful-set
   (with-runtime {}

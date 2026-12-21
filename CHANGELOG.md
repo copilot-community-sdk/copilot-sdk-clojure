@@ -10,9 +10,12 @@ All notable changes to this project will be documented in this file. This change
 - **BREAKING**: Resume without a permission handler no longer leaves new
   requests pending. To answer later with `respond!!`, register
   `:permissions {:on-request (constantly {:kind :no-result})}` on each open.
+  A separate application `future` can submit the answer while the handler finishes.
 - **BREAKING**: `set-model!` reports `:model-switch-confirmation-required`
   instead of success when the runtime needs consent to compact history.
   Use `switch-model!` to inspect the result and choose `:compact` or `:cancel`.
+  Both operations now wait for a reply or session close instead of timing
+  out during compaction. A client accepts up to 64 unanswered switches.
 - Check the permission handler's host, Assisted and human approval flags.
   `accept-assisted-approval` attributes a one-time approval to Assisted Permissions.
 - Configure image generation, programmatic tool calling, repository trust,

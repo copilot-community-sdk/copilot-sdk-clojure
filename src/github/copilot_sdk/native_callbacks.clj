@@ -927,7 +927,7 @@
 
           ;; The event can reach the application before its handler abstains.
           ;; Job exit or cancellation wakes the caller; never wait on our own pool.
-          (and (= kind :permission) (#{:queued :automatic} status) job (not (scope/current conn :decision)))
+          (and (= kind :permission) (#{:queued :automatic} status) job (not (scope/decision-worker? conn)))
           [nil (:cancel job)]
 
           :else (throw (ex-info "Callback request is not pending" {:type :not-pending})))))))

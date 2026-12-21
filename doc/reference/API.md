@@ -338,6 +338,14 @@ A deferred change waits for the current turn or another queued change.
 The reported model can still be the previous one. Do not resend the request
 because it was deferred.
 
+Compaction can take another model call, so neither switch function has a
+local timeout. A client can have 64 unanswered switches across both functions.
+An excess request fails with `:model-switch-capacity` before submission.
+A reply or session retirement releases the slot. Closing the result channel
+does not cancel the switch. If you stop waiting, keep the channel to read
+the outcome later. Closing the session ends outstanding waits but cannot
+undo a change the runtime already made.
+
 ```clojure
 (require '[copilot.sdk :as copilot])
 
@@ -938,8 +946,10 @@ Pass the event's `[:data :request-id]` to `respond!!` from an application
 thread. You can do this as soon as you receive the event. If the handler
 is still queued or running, `respond!!` waits for it to abstain. An automatic
 answer, completion or abort prevents a second answer. Do not call `respond!!`
-from the handler itself. A local wait timeout does not deny permission or
-abort the turn. See [manual-tool-resume](../../examples/manual_tool_resume.clj).
+from the handler itself. You can hand the answer to a separate `future`,
+but return `{:kind :no-result}` without waiting for that future. A local
+wait timeout does not deny permission or abort the turn.
+See [manual-tool-resume](../../examples/manual_tool_resume.clj).
 
 After a successful detach or delete acknowledgment, a late runtime reply
 cannot turn an unanswered turn request into success. Without an

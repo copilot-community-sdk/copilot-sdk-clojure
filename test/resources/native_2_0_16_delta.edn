@@ -138,14 +138,16 @@
            native-cloud-test/permission-invocations-distinguish-host-assisted-and-human-approval
            native-cloud-test/manual-permission-answer-waits-for-the-resumed-handler-to-abstain
            native-cloud-test/a-permission-handler-cannot-wait-for-its-own-manual-handoff
+           native-cloud-test/a-future-started-by-a-permission-handler-can-wait-for-abstention
            native-offline-test/native-offline-handlerless-resume-permission native-offline-test/native-offline-continue-pending-permission]
-   :examples [permission-policy manual-tool-resume]
+   :examples [permission-policy manual-tool-resume permission-bash mcp-local-server mcp-local-server-with-custom-tools]
    :semantics "Advertise only an actual handler on create and resume. No handler means no new pending prompts without another responder. Explicit no-result abstains. Only an absent approvalPolicy permits the legacy raw and prompt managed/bypass check; null grants neither flag. Accepting an allowed recommendation is approve-once with assisted_approval/sdk/auto_approved, without responseCapability."}
   :model-switch
   {:node [CopilotSession/switchModel CopilotSession/setModel ModelSwitchConfirmationRequiredError]
    :wire ["session.model.switchTo" "modelId" "compactionDecision"]
    :local [copilot.sdk/switch-model! copilot.sdk/set-model! :compaction-decision :model-switch-confirmation-required]
    :proof [native-cloud-test/model-switch-confirmation-is-not-a-successful-set
+           native-cloud-test/model-switches-wait-for-the-runtime-or-session-retirement
            native-offline-test/native-model-switch-waits-for-compaction-consent
            session-options-test/model-switch-shares-tuning-but-not-the-open-options-contract
            native-rc-coverage-test/public-lifecycle-and-model-switch]
