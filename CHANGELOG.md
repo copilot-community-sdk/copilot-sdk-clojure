@@ -3,6 +3,7 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
+## [2.0.16.0] - 2026-12-25
 ### Changed (v2.0.16 sync)
 - Target [Microsoft Copilot SDK 2.0.16](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.16)
   ([source snapshot](https://github.com/microsoft/copilot-sdk/commit/14faabdd6c979854d1302eb4468a48efbfb810c4)),
@@ -3490,7 +3491,8 @@ This release bumps the upstream marker from `1.0.0-beta.3` to `1.0.0-beta.4`.
 - org.clojure/spec.alpha 0.5.238
 - cheshire/cheshire 5.13.0
 
-[Unreleased]: https://github.com/copilot-community-sdk/copilot-sdk-clojure/compare/v2.0.6.0...HEAD
+[Unreleased]: https://github.com/copilot-community-sdk/copilot-sdk-clojure/compare/v2.0.16.0...HEAD
+[2.0.16.0]: https://github.com/copilot-community-sdk/copilot-sdk-clojure/compare/v2.0.6.0...v2.0.16.0
 [2.0.6.0]: https://github.com/copilot-community-sdk/copilot-sdk-clojure/compare/v1.0.16.0...v2.0.6.0
 [1.x source history]: https://github.com/copilot-community-sdk/copilot-sdk-clojure/compare/v1.0.16.0...01246672fc5fb8e8f2b50437eea6a55145e54934
 [1.0.16.0]: https://github.com/copilot-community-sdk/copilot-sdk-clojure/compare/v1.0.11.0...v1.0.16.0
