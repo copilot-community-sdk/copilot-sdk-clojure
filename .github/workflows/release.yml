@@ -63,7 +63,7 @@ jobs:
       - name: Set up Clojure
         uses: DeLaGuardo/setup-clojure@13.6.1
         with:
-          cli: latest
+          cli: 1.12.8.1686
           bb: 1.12.214
 
       - name: Cache Clojure deps

@@ -3,7 +3,7 @@ All notable changes to this project will be documented in this file. This change
 
 ## [Unreleased]
 
-## [2.0.16.0] - 2026-12-25
+## [2.0.16.0] - 2026-12-27
 ### Changed (v2.0.16 sync)
 - Target [Microsoft Copilot SDK 2.0.16](https://github.com/microsoft/copilot-sdk/releases/tag/v2.0.16)
   ([source snapshot](https://github.com/microsoft/copilot-sdk/commit/14faabdd6c979854d1302eb4468a48efbfb810c4)),
@@ -25,6 +25,10 @@ All notable changes to this project will be documented in this file. This change
   directory; only `:session` trust is valid on resume.
 - Receive configured MCP OAuth scopes, path prompt details, user-message
   attribution, skill truncation and model failure metadata when supplied.
+
+### Fixed (CI/CD)
+- Pin Clojure CLI `1.12.8.1686` for native CI and releases to avoid a Maven
+  resolver error when testing the built JAR on macOS.
 
 ## [2.0.6.0] - 2026-12-03
 ### Changed (v2.0.6 sync)
